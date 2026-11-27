@@ -1434,6 +1434,19 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
             return None, None
         return (alt1 - alt0) / (t1 - t0) * 60.0, tat1 + (tat1 - tat0) / (t1 - t0) * 60.0
 
+    def no_icing_aloft(self):
+        """Return True in flight where cloud doesn't make icing conditions.
+
+        Climb and cruise at SAT -40 C or colder (FCOM), or a descent through
+        a layer where TAT is about to rise above 10 C. The caller knows we're
+        in flight.
+        """
+        rate, tat_soon = self.climb_trend()
+        descending = rate is not None and rate < -500
+        sat = self.sat()
+        return bool((descending and tat_soon > 10.0) or (
+            not descending and sat is not None and sat <= -40.0))
+
     def icing_significant(self, now, on_ground, auto):
         """Return why the cloud we're in makes icing conditions (TAT <= 10 C), or None.
 
@@ -1446,11 +1459,7 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
         prm = self.params
         if on_ground or not auto:
             return f"in cloud for {cont:.0f} s" if cont >= prm['icing_manual_cont_s'] else None
-        rate, tat_soon = self.climb_trend()
-        descending = rate is not None and rate < -500
-        sat = self.sat()
-        if (descending and tat_soon > 10.0) or (
-                not descending and sat is not None and sat <= -40.0):
+        if self.no_icing_aloft():
             return None
         frac = sum(c for t, c, _, _ in self.cloud_hist if now - t <= 180) / 180.0
         reasons = (
@@ -1498,13 +1507,19 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
         alt = self.cur_alt or 0.0
         self.cloud_hist.append((now, bool(cloud), alt, self.cloud_density if cloud else None))
         self.tat_hist.append((now, tat, alt))
-        in_icing = bool(cloud and tat <= 10.0)     # raw: how long in icing, when it ended
+        # Raw: how long in icing, when it ended. Cloud at cruise SAT -40 C or
+        # colder isn't icing: it restarted the clear-of-cloud wait at FL300 and
+        # kept engine anti-ice on (FTECH1 2026-11-27)
+        in_icing = bool(cloud and tat <= 10.0 and (on_ground or not self.no_icing_aloft()))
         self.icing_clear_since = (self.icing_clear_since or now) if tat > 10.0 else None
         if in_icing:
-            self.icing_since = self.icing_since or now
+            # Only time in the air counts for the wait after leaving cloud: 25 min of
+            # MSFS "in cloud" at the gate made the full 10 min wait (FTECH1 2026-11-27)
+            self.icing_since = now if on_ground else (self.icing_since or now)
             self.cloud_exit_at = None
         elif self.icing_since is not None:
-            self.icing_seconds += now - self.icing_since
+            if not on_ground:
+                self.icing_seconds += now - self.icing_since
             self.icing_since = None
             self.cloud_exit_at = now
         self.anti_ice_on(now, on_ground, in_icing, tat, new_c)

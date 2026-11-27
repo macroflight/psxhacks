@@ -123,7 +123,9 @@ config file (`[actions]`, names in brackets).
 
   Back to AUTO (or off) when TAT has been above 10 C for a minute, and in
   flight at >ANTI-ICE NAC/WING or a while after leaving cloud (longer after
-  a long time in icing conditions; the time counts from liftoff, so fog
+  a long time in icing conditions in the air: time in cloud on the ground
+  doesn't make the wait longer, and cloud at SAT -40 C or colder doesn't
+  restart it; the time counts from liftoff, so fog
   patches on the ground don't end it, and after an ICING message from when
   the ice detectors fired: PSX can ice in a weather zone's cloud while
   MSFS shows clear air). After the ice detectors fired (>ICING NAC or

@@ -1,5 +1,15 @@
 # frankenpilot changelog
 
+## Unreleased
+
+- **Fix: engine anti-ice stayed on long after the cloud in the climb.**
+  Anti-ice goes back to AUTO a while after leaving cloud: 2 minutes plus
+  half the time in icing conditions, at most 10. Time in cloud at the gate
+  counted too (25 minutes of MSFS "in cloud" before takeoff gave the full
+  10), and a cloud report at cruise, SAT -55 C, started the wait again
+  (FTECH1, 2026-11-27). Only time in cloud in the air counts now, and
+  cloud at SAT -40 C or colder (not icing conditions) doesn't restart it.
+
 ## 0.4.1 (2026-11-27)
 
 - **Fix: the standby altimeter's baro was turned back and forth for ever on
