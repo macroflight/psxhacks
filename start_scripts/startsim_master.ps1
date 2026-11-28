@@ -60,11 +60,7 @@ if ($StartFrankenpilot ) {
     Start-Process powershell -ArgumentList "-File", "$PSScriptRoot\restart_frankenpilot.ps1"
 }
 
-if ($StartFrankencargo ) {
-    AddonDelay
-    Write-Output "Starting FrankenCargo..."
-    Start-Process powershell -ArgumentList "-File", "$PSScriptRoot\restart_frankencargo.ps1", "-Port", "$FrankenrouterMasterPort"
-}
+# (FrankenCargo runs on the slave sims only: startsim_slave.ps1)
 
 if ($StartSrslPsxMaster ) {
     AddonDelay

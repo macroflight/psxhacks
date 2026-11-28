@@ -125,6 +125,10 @@ One of them, the **active** one, runs the cargo: it loads and unloads, and
 writes to PSX. The others are **passive**: their pages show the same Trip
 and their buttons work, but what they do is carried out by the active one.
 
+The start scripts (`start_scripts/`) start frankencargo on slave sims
+only (`startsim_slave.ps1`), never on the master sim or a sim without a
+router.
+
 - **Election.** A frankencargo starts as "unknown": every one of its pages
   says that an election is in progress (done within a minute), and its log
   says so too, then how the election ended. Hearing an active one,

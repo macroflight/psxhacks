@@ -57,13 +57,16 @@
     });
     ["FWD", "AFT"].forEach(function (hold) {
       L.decks[hold].rows.forEach(function (row) {
-        var x = sx(row.arm - 48), w = 96 * SC - 3;
+        var len = row.ake ? 61 : 96, x = sx(row.arm - len / 2), w = len * SC - 3;   // (an LD-1/AKE row: 60.4 in long)
         if (row.ake) { r[row.positions.R] = {x: x, y: 250, w: w, h: 34}; r[row.positions.L] = {x: x, y: 288, w: w, h: 34}; }
         else r[row.positions.C] = {x: x, y: 250, w: w, h: 72};
       });
     });
-    var b = L.decks.BULK.rows[0];
-    r[b.positions.C] = {x: sx(b.arm - 40), y: 250, w: 80 * SC, h: 72};
+    // the bulk hold from just aft of the aft hold's last row, about its centroid (its door, STA 2007, at its forward end:
+    // Boeing's cargo door arrangement)
+    var b = L.decks.BULK.rows[0], aft = L.decks.AFT.rows[L.decks.AFT.rows.length - 1],
+        b0 = aft.arm + (aft.ake ? 61 : 96) / 2 + 2;
+    r[b.positions.C] = {x: sx(b0), y: 250, w: 2 * (b.arm - b0) * SC, h: 72};
     return r;
   }
 
@@ -231,13 +234,13 @@
     svg.appendChild(el("text", {x: tx + 8, y: ty + 4, "class": "ladder-label ladder-" + lad},
                        lad === "up" ? "LADDER UP" : "LADDER"));
     [["FWD", "FWD CARGO DOOR · RH"], ["AFT", "AFT CARGO DOOR · RH"], ["BULK", "BULK · RH"]].forEach(function (d) {
-      var deck = L.decks[d[0]], row = deck.rows[deck.door_row], half = d[0] === "BULK" ? 40 : ((L.lower_door || {}).width || 104) / 2;
+      var deck = L.decks[d[0]], row = deck.rows[deck.door_row],
+          half = d[0] === "BULK" ? ((L.bulk_door || {}).width || 48) / 2 : ((L.lower_door || {}).width || 104) / 2;
       var x = sx((d[0] === "BULK" && (L.bulk_door || {}).arm ? L.bulk_door.arm : row.arm) - half);
       svg.appendChild(el("line", {x1: x, y1: 246, x2: x + 2 * half * SC, y2: 246, "class": "door", "data-door": d[0]}));
-      // the aft hold door is close to the bulk door: its label ends at the door, so the two don't overlap
-      var aft = d[0] === "AFT";
-      svg.appendChild(el("text", {x: aft ? x + 2 * half * SC : x, y: 342, "text-anchor": aft ? "end" : "start",
-                                  "class": "door-label", "data-door-label": d[0]}, d[1]));
+      // (the aft door is just forward of the bulk door: its label runs forward from the door's aft end, not over BULK's)
+      svg.appendChild(el("text", d[0] === "AFT" ? {x: x + 2 * half * SC, y: 342, "text-anchor": "end", "class": "door-label", "data-door-label": d[0]}
+                                                : {x: x, y: 342, "class": "door-label", "data-door-label": d[0]}, d[1]));
     });
     // loads (while loading: each one's state -- to come, in transit, securing, secured, offloading, missing)
     var placed = (S.result && S.result.placed) || {};
