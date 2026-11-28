@@ -1,5 +1,14 @@
 # frankenpush changelog
 
+## Unreleased
+
+- **Flight Centre's cargo loading is refused while frankencargo runs.**
+  When frankenpush hears the new psxhacks addon frankencargo on the network,
+  it no longer takes Flight Centre's cargo commands (ZFW, CG, doors, the
+  tail-tip warning) and says so in large warnings, so the two can't fight
+  over PSX. Three minutes after frankencargo was last heard, Flight
+  Centre's commands are accepted again.
+
 ## 1.9.0 (2026-11-27)
 
 - **New telemetry field `weight_unit`:** PSX's weight unit setting, "kg"

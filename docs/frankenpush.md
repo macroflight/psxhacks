@@ -198,6 +198,16 @@ them to PSX:
   loadsheet, and opens it again when unloading starts. It needs no cargo
   handling bus power.
 
+**frankencargo takes over.** Cargo loading is moving to the psxhacks addon
+[frankencargo](frankencargo.md), which writes to PSX itself. When
+frankenpush hears a frankencargo on the network (its `addon=FRANKENCARGO`
+messages, sent at least once a minute), it refuses Flight Centre's cargo
+commands: no ZFW, CG or door writes, no tail-tip warning, and its telemetry
+says cargo loading isn't allowed. It logs this in a large warning, and a
+warning for each refused command (at most every 30 seconds). Three minutes
+after the last frankencargo message, Flight Centre's commands are accepted
+again.
+
 Only on the ground, and the cargo doors only while the cargo handling bus has
 power: an EXT PWR or APU GEN available but not connected to the main
 buses (its button shows AVAIL, not ON). Otherwise the doors stay as they

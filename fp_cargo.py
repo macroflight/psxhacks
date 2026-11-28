@@ -57,6 +57,10 @@ TANKS = ("M1", "M2", "M3", "M4", "R2", "R3", "CWT", "STAB", "AUX")
 ZFW_KG_RANGE = (160000.0, 290000.0)   # TrueZfw's range (352739-639340 lb), rounded inwards
 CG_PCT_RANGE = (8.5, 33.0)            # TrueCg's documented range (85-330)
 NOT_ALLOWED = "cargo loading not allowed (frankenpush --allow-cargo-loading)"
+# A frankencargo heard within this time (its addon=FRANKENCARGO messages, at least once a minute)
+# runs the cargo on the network: frankenpush then refuses Flight Centre's cargo commands
+# (Mats 2026-11-28)
+FRANKENCARGO_HEARD_S = 180
 # The crew's cue to look at Flight Centre (its simulation tipped the aircraft onto its tail, ...):
 # PSX's free EICAS warning, red (FreeMsgW, at most 16 characters; PSX lights MASTER WARNING
 # and sounds the warning itself; the user 2026-11-24: "RED! A multimillion dollar incident")

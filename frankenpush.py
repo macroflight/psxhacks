@@ -416,6 +416,11 @@ class Script():  # pylint: disable=too-many-instance-attributes
         self._curtain_open = False
         self._curtain_close_task = None
         self._tail_tip_task = None      # the tail tip's pitch-up (fp_cargo.tail_tip_pitch)
+        # a frankencargo heard on the network (addon=FRANKENCARGO): Flight Centre's cargo is refused
+        self._frankencargo_at = None    # time.monotonic() it was last heard
+        # present at the last check (for the "accepted again" banner)
+        self._frankencargo_was = None
+        self._frankencargo_warned_at = -1e9
 
         # FRDP broadcast state, received over the single PSX connection -
         # see get_psx_connection_coro() and _handle_addon_message().
@@ -1073,11 +1078,13 @@ class Script():  # pylint: disable=too-many-instance-attributes
 
     def _cargo_telemetry(self):
         """Return the cargo fields for the telemetry (only the flag without the option)."""
-        return fp_cargo.telemetry(self.args.allow_cargo_loading, self._cargo_state())
+        return fp_cargo.telemetry(self._cargo_allowed(), self._cargo_state())
 
     def _on_cargo_state(self, data):
         """Apply Flight Centre's cargo_state: ZFW, CG and cargo doors (fp_cargo decides)."""
-        writes, notes = fp_cargo.apply(data, self.args.allow_cargo_loading, self._cargo_state())
+        if self._refused_for_frankencargo("cargo_state"):
+            return
+        writes, notes = fp_cargo.apply(data, self._cargo_allowed(), self._cargo_state())
         for note in notes:
             self.logger.info("Cargo loading: %s", note)
         if writes and not self.psx_connected:
@@ -1096,10 +1103,12 @@ class Script():  # pylint: disable=too-many-instance-attributes
 
     def _on_flightcentre_warning(self, data):
         """Show/clear the red FLIGHTCENTRE EICAS warning (fp_cargo.warning decides)."""
-        value, note = fp_cargo.warning(data, self.args.allow_cargo_loading,
+        if self._refused_for_frankencargo("flightcentre_warning"):
+            return
+        value, note = fp_cargo.warning(data, self._cargo_allowed(),
                                        self.psx.get("FreeMsgW") if self.psx else None)
         self.logger.info("Flight Centre: %s", note)
-        if self.args.allow_cargo_loading and fp_cargo.is_tail_tip(data):
+        if self._cargo_allowed() and fp_cargo.is_tail_tip(data):
             self._start_tail_tip()
         if value is None:
             return
@@ -1108,6 +1117,55 @@ class Script():  # pylint: disable=too-many-instance-attributes
             return
         self.psx.send("FreeMsgW", value)
         self.psx._set("FreeMsgW", value)  # pylint: disable=protected-access
+
+    def _frankencargo_heard(self):
+        """Note a frankencargo's addon message: it runs the cargo here (warn loudly at first)."""
+        was = self._frankencargo_present()
+        self._frankencargo_at = time.monotonic()
+        if not was:
+            self._frankencargo_banner(True)
+
+    def _frankencargo_present(self) -> bool:
+        """Return whether a frankencargo was heard within fp_cargo.FRANKENCARGO_HEARD_S."""
+        return (self._frankencargo_at is not None and
+                time.monotonic() - self._frankencargo_at < fp_cargo.FRANKENCARGO_HEARD_S)
+
+    def _frankencargo_banner(self, present: bool):
+        """Log loudly that Flight Centre's cargo commands are refused (or accepted again)."""
+        if not self.args.allow_cargo_loading:
+            return
+        rule = "=" * 72
+        if present:
+            lines = ["FRANKENCARGO RUNS THE CARGO ON THIS NETWORK",
+                     "Flight Centre's cargo loading commands are REFUSED while it runs",
+                     "(ZFW, CG, doors, printer warnings): use frankencargo's page instead."]
+        else:
+            lines = ["frankencargo no longer heard on this network:",
+                     "Flight Centre's cargo loading commands are accepted again."]
+        for line in [rule] + lines + [rule]:
+            self.logger.warning("Cargo loading: %s", line)
+
+    def _cargo_allowed(self) -> bool:
+        """--allow-cargo-loading, and no frankencargo running the cargo on this network."""
+        if not self.args.allow_cargo_loading:
+            return False
+        present = self._frankencargo_present()
+        if self._frankencargo_was != present:
+            if self._frankencargo_was is not None and not present:
+                self._frankencargo_banner(False)
+            self._frankencargo_was = present
+        return not present
+
+    def _refused_for_frankencargo(self, what: str) -> bool:
+        """Return True (and warn at most every 30 s) if a Flight Centre cargo command is refused."""
+        if not self.args.allow_cargo_loading or self._cargo_allowed():
+            return False
+        now = time.monotonic()
+        if now - self._frankencargo_warned_at >= 30:
+            self._frankencargo_warned_at = now
+            self.logger.warning("Cargo loading: Flight Centre's %s REFUSED: "
+                                "frankencargo runs the cargo on this network", what)
+        return True
 
     def _start_tail_tip(self):
         """Lift PSX's nose onto the tail (fp_cargo.tail_tip_pitch) if parked and not already."""
@@ -1411,9 +1469,15 @@ class Script():  # pylint: disable=too-many-instance-attributes
         is needed here: FRDP PING is only ever sent to full router peers
         (is_frankenrouter), and SUBSCRIBE deliberately stops short of
         that - see router/docs/NOTES.md's "FRDP SUBSCRIBE" section.
-        Other addon= messages are ignored (frankenweather sends its weather to
-        Flight Centre itself since 2026-11-21: its flight report).
+        addon=FRANKENCARGO:... means a frankencargo runs the cargo on this
+        network: Flight Centre's cargo commands are refused while it's heard
+        (see _cargo_allowed()). Other addon= messages are ignored
+        (frankenweather sends its weather to Flight Centre itself since
+        2026-11-21: its flight report).
         """
+        if value.startswith('FRANKENCARGO:'):
+            self._frankencargo_heard()
+            return
         if not value.startswith('FRANKENROUTER:'):
             return
         parts = value[len('FRANKENROUTER:'):].split(':', 2)
