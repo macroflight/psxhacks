@@ -319,6 +319,7 @@
         }
       }
     });
+    var legendEnd = 0;                 // (the state legend's right end, on the row between the decks)
     if (live && live.ground) {
       // (Mats) a gauge above the main deck: the CG range allowed on the ground at this weight as a bar, the CG now
       // (with the fuel on board) as a pointer on it
@@ -424,15 +425,19 @@
         return Object.keys(stateOf).some(function (id) { return stateOf[id] === lg[0]; });
       }).forEach(function (lg, i) {
         var x = 560 + i * 135;
+        legendEnd = x + 135;
         svg.appendChild(el("rect", {x: x, y: 226, width: 18, height: 12, fill: COLORS.GEN, "class": "load " + lg[0]}));
         svg.appendChild(el("text", {x: x + 22, y: 236, "class": "pos-label"}, lg[1]));
       });
     }
     if (multiStop()) {
-      // which colour is which stop -- on the legend row between the decks (top right is the CG's and the weights')
-      svg.appendChild(el("text", {x: 1010, y: 236, "class": "pos-label"}, "OFF AT"));
-      stops().slice(1).forEach(function (s, k) {
-        var x = 1060 + k * 80;
+      // which colour is which stop -- on the legend row between the decks, after the state legend (at the top it sat
+      // on the weights line while loading; Flight Centre 9647f5b)
+      var offs = stops().slice(1), lx = Math.max(20, Math.min(Math.max(1010, legendEnd), 1380 - 50 - 60 * offs.length));
+      var step = Math.max(60, Math.min(80, (1380 - lx - 50) / Math.max(1, offs.length)));
+      svg.appendChild(el("text", {x: lx, y: 236, "class": "pos-label"}, "OFF AT"));
+      offs.forEach(function (s, k) {
+        var x = lx + 50 + k * step;
         svg.appendChild(el("rect", {x: x, y: 227, width: 16, height: 10, fill: STOP_COLORS[k % STOP_COLORS.length]}));
         svg.appendChild(el("text", {x: x + 20, y: 236, "class": "pos-label"}, s === "REMAIN" ? "STAYS" : s));
       });

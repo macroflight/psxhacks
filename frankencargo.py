@@ -10,6 +10,7 @@ See docs/frankencargo.md.
 """
 import argparse
 import asyncio
+import copy
 import logging
 import os
 import sys
@@ -112,8 +113,10 @@ class App:  # pylint: disable=too-many-instance-attributes
         if os.path.exists(path):
             try:
                 t = trip_mod.Trip.load(path)
-                # (checks it; a loading in it is resumed, not reset)
-                trip_mod.from_file_data(dict(t.data))
+                # checked on a deep copy: from_file_data takes a loading under way back to its
+                # finished plan (for a Trip loaded from a user's file); the working copy's loading
+                # is resumed, not reset (a restart mid-loading had to be cleared to load again)
+                trip_mod.from_file_data(copy.deepcopy(t.data))
                 logging.info("Trip %s from %s (state %d)", "-".join(t.route), path, t.seq)
                 return t
             except (OSError, ValueError, trip_mod.TripError) as e:

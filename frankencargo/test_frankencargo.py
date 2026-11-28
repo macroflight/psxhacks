@@ -107,6 +107,35 @@ class TestTripFile(unittest.TestCase):
             trip_mod.from_file_data({"format": 99})
 
 
+class TestRestart(unittest.TestCase):
+    """A restart mid-loading carries on with the loading (the working copy isn't reset)."""
+
+    def test_working_copy_keeps_its_loading(self):
+        """A Trip saved mid-loading opens still loading, and the loader resumes it."""
+        import importlib.util  # pylint: disable=import-outside-toplevel
+        script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frankencargo.py")
+        spec = importlib.util.spec_from_file_location("frankencargo_main", script)
+        fc_main = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fc_main)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "trip.json")
+            t = trip_mod.Trip(trip_mod.new_trip("ESSA-EHAM"), path)
+            link = links.VirtualLink()
+            ld = loader_mod.Loader(t, link)
+            f = planned(t, 1, [pmc(i) for i in range(1, 5)], fuel=(60000, 60000))
+            f["status"] = "finished"
+            link.control("ext_on")
+            with mock.patch.multiple(loading, **NO_HICCUPS):
+                ld.start(1, "TEST", speed=10)
+            t.save(force=True)
+            again = fc_main.App._open_trip(path)  # pylint: disable=protected-access
+            self.assertEqual(again.flight(1)["status"], "loading")
+            self.assertIsNotNone(again.flight(1)["loading"])
+            ld2 = loader_mod.Loader(again, links.VirtualLink())
+            ld2.resume()
+            self.assertIsNotNone(ld2.live)
+
+
 class TestThroughCargo(unittest.TestCase):
     """(Mats) a ULD for a later airport is in the next leg's plan while planning.
 
