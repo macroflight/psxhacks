@@ -674,3 +674,20 @@ class TestDoorPastCargoAboard(unittest.TestCase):
                  {"id": "STAY", "cells": [("main", 3, "L")], "doors": ["nose", "side"], "rank": 2},
                  {"id": "ABOARD", "cells": [("main", 9, "L")], "doors": ["side"], "rank": sequence.ABOARD_RANK}]
         self.assertEqual(sequence.choose_doors(ac, items)["NEW"], "nose")
+
+
+class TestMayFitOnTop(unittest.TestCase):
+    def test_only_with_a_free_place(self):
+        # (psxhacks' campaign, finding 5) _by_priority tries a later load on top only if one of its places is free
+        ac = aircraft.load()
+        plan = model.clean_plan(ac, {"loads": [{"id": "BIG", "uld": "PGA", "kg": 9000, "h": 96},
+                                               {"id": "P1", "uld": "PMC", "kg": 2000, "h": 96},
+                                               {"id": "B", "uld": "BULK", "kg": 300}],
+                                     "fuel_remaining": 0, "fuel_planned": 0})
+        by = {ld["id"]: ld for ld in plan["loads"]}
+        everything = {"placed": {"X%d" % k: {"deck": "main", "cells": [list(c)]} for k, c in
+                                 enumerate(c for p in ac.positions.values() if p.deck in ("main", "FWD", "AFT")
+                                           for c in p.cells)}}
+        self.assertFalse(sequence._may_fit_on_top(ac, plan, everything, by["P1"]))
+        self.assertTrue(sequence._may_fit_on_top(ac, plan, everything, by["B"]))           # (the bulk hold is empty)
+        self.assertTrue(sequence._may_fit_on_top(ac, plan, {"placed": {}}, by["BIG"]))

@@ -217,7 +217,7 @@ def target_arm(ac, cargo_kg, target_pct=None):
     return (ac.arm_of_pct(pct) * zfw - ac.dow_kg * ac.dow_arm) / cargo_kg
 
 
-def fit(ac, loads, rank=None, target_pct=None, late_policy=None, rehandle=False):
+def fit(ac, loads, rank=None, target_pct=None, late_policy=None, rehandle=False, max_nodes=None):
     """{"placed": {load id: placement}, "unplaced": {load id: reason}}. rank (multi-stop): {load id: the leg it comes
     off after} -- loads for an earlier stop go nearest the doors, placed first, so the through cargo isn't in their
     way; how many of them go to the nose end rather than by the side door is tried a few ways (NOSE_BIASES), keeping
@@ -226,11 +226,11 @@ def fit(ac, loads, rank=None, target_pct=None, late_policy=None, rehandle=False)
     (it comes off and goes back on), when nowhere reachable is left -- reachable places still come first."""
     rank = rank or {}
     if len(set(rank.values())) < 2:
-        return _fit(ac, loads, rank, 0, target_pct, late_policy, rehandle)
+        return _fit(ac, loads, rank, 0, target_pct, late_policy, rehandle, max_nodes)
     by = {ld["id"]: ld for ld in loads}
     best = None
     for bias in NOSE_BIASES:
-        f = _fit(ac, loads, rank, bias, target_pct, late_policy, rehandle)
+        f = _fit(ac, loads, rank, bias, target_pct, late_policy, rehandle, max_nodes)
         e = suffix_errors(ac, f["placed"], by, rank, target_pct)
         score = (len(f["unplaced"]), stuck_count(ac, f["placed"], rank), max(e) > 2 * ac.mac / 100, sum(e))
         if best is None or score < best[0]:
@@ -240,7 +240,32 @@ def fit(ac, loads, rank=None, target_pct=None, late_policy=None, rehandle=False)
     return best[1]
 
 
-def _fit(ac, loads, rank, nose_bias, target_pct=None, late_policy=None, rehandle=False):
+class _Placed(dict):
+    """{load id: placement} that counts its changes (ver), so _fit's in_way works out what's placed once per change."""
+    ver = 0
+
+    def __setitem__(self, k, v):
+        self.ver += 1
+        super().__setitem__(k, v)
+
+    def __delitem__(self, k):
+        self.ver += 1
+        super().__delitem__(k)
+
+    def clear(self):
+        self.ver += 1
+        super().clear()
+
+    def pop(self, *a):
+        self.ver += 1
+        return super().pop(*a)
+
+    def update(self, *a, **kw):
+        self.ver += 1
+        super().update(*a, **kw)
+
+
+def _fit(ac, loads, rank, nose_bias, target_pct=None, late_policy=None, rehandle=False, max_nodes=None):
     rank = rank or {}
     last = max(rank.values(), default=1)
 
@@ -289,7 +314,7 @@ def _fit(ac, loads, rank, nose_bias, target_pct=None, late_policy=None, rehandle
     nodes = [0]
     used = set()
     bulk = [0.0]
-    placed = {}
+    placed = _Placed()
     ahead = []                      # cells ahead of nose-only loads: no side-door-only load there
 
     def blocked(c):
@@ -300,24 +325,55 @@ def _fit(ac, loads, rank, nose_bias, target_pct=None, late_policy=None, rehandle
     multi = len(set(rank.values())) > 1
     aboard_ids = {x["id"] for x in loads if x.get("aboard")}
 
+    # (psxhacks' campaign, finding 5: one preset on a Trip leg took minutes, in_way rebuilding these sets for every
+    # candidate) what's placed, by rank and aboard, worked out once per change of `placed` (its version), not per call
+    snap = {"ver": -1}
+    stuck_aboard = {}
+    ways = {}
+
+    def view():
+        if snap["ver"] != placed.ver:
+            by_rank = {}
+            for j, cj in placed.items():
+                by_rank.setdefault(rank.get(j, last), set()).update(map(tuple, cj["cells"]))
+            ab = tuple(sorted(j for j in placed if j in aboard_ids))
+            snap.update(ver=placed.ver, by_rank=by_rank, later={}, aboard=ab,
+                        aboard_cells={tuple(x) for j in ab for x in placed[j]["cells"]})
+        return snap
+
+    def later(v, r):
+        if r not in v["later"]:
+            v["later"][r] = set().union(*[cs for rr, cs in v["by_rank"].items() if rr > r])
+        return v["later"][r]
+
+    def way_of(c):
+        k = id(c)
+        if k not in ways:
+            ways[k] = (c, set().union(*[_path(ac, c, d) for d in c["doors"] if d in ("nose", "side", "FWD", "AFT")]))
+        return ways[k][1]
+
     def in_way(ld, c):
         """Multi-stop: here it would stand in the way of a load already placed for an earlier stop, or be stuck
         behind one for a later stop -- or (the next leg) behind cargo already aboard, which can't move."""
         if ld.get("pin"):
             return False                # (pinned where the crew wants it: a rehandling warning, not refused)
-        if aboard_ids and not rehandle and \
-                stuck(ac, c, {tuple(x) for j, cj in placed.items() if j in aboard_ids for x in cj["cells"]}):
-            return True
+        v = view()
+        if aboard_ids and not rehandle and v["aboard_cells"]:
+            k = (id(c), v["aboard"])
+            if k not in stuck_aboard:
+                stuck_aboard[k] = (c, stuck(ac, c, v["aboard_cells"]))
+            if stuck_aboard[k][1]:
+                return True
         if not multi:
             return False
         r = rank.get(ld["id"], last)
-        mine = set(map(tuple, c["cells"]))
-        if stuck(ac, c, {tuple(x) for j, cj in placed.items() if rank.get(j, last) > r for x in cj["cells"]}):
+        if stuck(ac, c, later(v, r)):
             return True
+        mine = set(map(tuple, c["cells"]))
         for j, cj in placed.items():
             rj = rank.get(j, last)
-            if rj < r and stuck(ac, cj, mine | {tuple(x) for k, ck in placed.items() if rank.get(k, last) > rj
-                                                for x in ck["cells"]}):
+            # (only one whose way out this place touches can become stuck by it)
+            if rj < r and mine & way_of(cj) and stuck(ac, cj, mine | later(v, rj)):
                 return True
         return False
 
@@ -327,7 +383,7 @@ def _fit(ac, loads, rank, nose_bias, target_pct=None, late_policy=None, rehandle
             best["placed"] = dict(placed)
         if k == len(todo):
             return True
-        if nodes[0] > MAX_NODES:
+        if nodes[0] > (max_nodes or MAX_NODES):
             return False
         ld = todo[k]
         for c in cands[ld["id"]]:
@@ -389,8 +445,8 @@ def _fit(ac, loads, rank, nose_bias, target_pct=None, late_policy=None, rehandle
             before = {i: c["positions"] for i, c in placed.items() if model.late(by[i])}
             _balance(ac, placed, cands, by, ahead, blocked, rank=rank, target_pct=target_pct, late_ok=True)
             moved = sorted(i for i, p in before.items() if placed[i]["positions"] != p)
-            return {"placed": placed, "unplaced": unplaced, "late_moved": moved}
-    return {"placed": placed, "unplaced": unplaced, "late_moved": []}
+            return {"placed": dict(placed), "unplaced": unplaced, "late_moved": moved}
+    return {"placed": dict(placed), "unplaced": unplaced, "late_moved": []}
 
 
 def _balance(ac, placed, cands, by, ahead, blocked, rounds=200, rank=None, target_pct=None, late_ok=False):

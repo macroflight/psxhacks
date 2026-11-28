@@ -274,6 +274,25 @@ def plan_order(ac, plan, placed, rehandle=False):
 LEFT_OUT = "NO ROOM: LEFT OUT (LATER IN THE LIST THAN WHAT FILLS THE AIRCRAFT)"
 
 
+PRIORITY_NODES = 8000     # (psxhacks' campaign, finding 5) each _by_priority attempt is a whole fit: a smaller search
+
+
+def _may_fit_on_top(ac, plan, f, ld):
+    """Worth a whole fit to add this load to fit f's placement? Not if none of its places is free there (the fit could
+    rearrange the rest, but that hardly ever makes room -- and each try costs seconds)."""
+    from frankencargo.engine import fit
+    by = {x["id"]: x for x in plan["loads"]}
+    used = {tuple(x) for c in f["placed"].values() for x in c["cells"]}
+    bulk = sum(by[i]["kg"] for i, c in f["placed"].items() if c["deck"] == "BULK")
+    for c in fit.candidates(ac, ld):
+        if c["deck"] == "BULK":
+            if bulk + ld["kg"] <= ac.positions[ac.bulk["pos"]].max_kg:
+                return True
+        elif not any(tuple(x) in used for x in c["cells"]):
+            return True
+    return False
+
+
 def _by_priority(ac, plan, rank, tgt, late, f, r):
     """(fit, plan_order result) with the longest start of the load list that all places with a safe order (cargo
     aboard and pinned loads always in), then any later load that still fits on top, in list order; the rest unplaced
@@ -284,7 +303,7 @@ def _by_priority(ac, plan, rank, tgt, late, f, r):
 
     def attempt(sub):
         loads = [ld for ld in plan["loads"] if ld in fixed or ld in sub]       # (in the list's own order)
-        f2 = fit.fit(ac, loads, rank, target_pct=tgt, late_policy=late)
+        f2 = fit.fit(ac, loads, rank, target_pct=tgt, late_policy=late, max_nodes=PRIORITY_NODES)
         if any(ld["id"] in f2["unplaced"] for ld in sub):
             return None
         r2 = plan_order(ac, plan, f2["placed"])
@@ -309,6 +328,8 @@ def _by_priority(ac, plan, rank, tgt, late, f, r):
             hi = mid
     sub = free[:lo]
     for ld in free[lo + 1:]:                # (a later, smaller load may still fit on top)
+        if not _may_fit_on_top(ac, plan, best[0], ld):
+            continue
         got = attempt(sub + [ld])
         if got:
             sub, best = sub + [ld], got
