@@ -234,6 +234,65 @@ class TestModel(unittest.TestCase):
                 plan([bad])
 
 
+class TestTripThroughCargo(unittest.TestCase):
+    # (Mats, 2026-11-28) a Trip leg's ULDs for later airports go into the next leg's plan while planning; a preset
+    # there goes around them (they may move: off at the stop and back on)
+    STOPS1 = ["ESSA", "EHAM", "KMIA", "EHAM", "ESSA"]
+
+    def leg1(self):
+        plan = model.clean_plan(AC, {"route": "ESSA-EHAM", "stops": self.STOPS1, "fuel_remaining": 20000,
+                                     "fuel_planned": 80000, "loads": [
+                                         {"id": "P1", "uld": "PMC", "kg": 3000, "h": 96},
+                                         {"id": "BACK", "uld": "PMC", "kg": 2500, "h": 96, "dest": 3},
+                                         {"id": "MIA", "uld": "PMC", "kg": 2000, "h": 96, "dest": 2}]})
+        return plan, sequence.check_plan(AC, plan)
+
+    def test_carry_through(self):
+        plan, r = self.leg1()
+        self.assertTrue(r["ok"], r["problems"])
+        mine = [{"id": "BACK", "uld": "PMC", "kg": 1000, "h": 96}, {"id": "X", "uld": "PMC", "kg": 1500, "h": 96}]
+        loads, ids = model.carry_through(plan, r, 1, mine)
+        self.assertEqual(ids, {"BACK", "MIA"})
+        by = {ld["id"]: ld for ld in loads}
+        self.assertEqual(by["BACK"]["dest"], 2)                               # (the second EHAM, from leg 2)
+        self.assertNotIn("dest", by["MIA"])                                  # (KMIA: leg 2's destination)
+        self.assertTrue(by["BACK"]["aboard"])
+        self.assertEqual(by["BACK"]["pin"], "+".join(r["placed"]["BACK"]["positions"]))
+        self.assertEqual(by["BACK"]["through"], {"leg": 1, "pos": by["BACK"]["pin"]})
+        self.assertIn("BACK-2", by)                                           # (leg 2's own BACK renamed)
+        moved = dict(by["MIA"], pin="T")
+        moved.pop("aboard")
+        loads2, _ = model.carry_through(plan, r, 1, [moved])
+        self.assertEqual(({ld["id"]: ld for ld in loads2})["MIA"].get("pin"), "T")   # (a preset moved it: stays moved)
+        self.assertNotIn("aboard", ({ld["id"]: ld for ld in loads2})["MIA"])
+
+    def test_moved_through_cargo_comes_off_at_the_stop(self):
+        from frankencargo.engine import loading
+        plan, r = self.leg1()
+        st = loading.already_loaded(AC, plan, r, 0.0, random.Random(1))
+        ust, why = loading.start_unload(AC, plan, r, st, 0.0, random.Random(1), leg=1)
+        self.assertIsNone(why)
+        finals = lambda u: {j["id"] for q in [d["queue"] for d in u["doors"].values()] for j in q
+                            if isinstance(j, dict) and j.get("final")}
+        self.assertNotIn("BACK", finals(ust))                                 # (stays aboard)
+        ust, why = loading.start_unload(AC, plan, r, st, 0.0, random.Random(1), leg=1, also_off={"BACK"})
+        self.assertIn("BACK", finals(ust))                                    # (moved on the next leg: off here)
+
+    def test_preset_around_cargo_aboard(self):
+        plan, r = self.leg1()
+        loads, _ = model.carry_through(plan, r, 1, [])
+        leg2 = model.clean_plan(AC, {"route": "EHAM-KMIA", "stops": self.STOPS1[1:], "leg_no": 2,
+                                     "fuel_remaining": 20000, "fuel_planned": 80000, "loads": loads})
+        preset = model.preset("general", random.Random(1), AC)
+        p, res, dropped = sequence.preset_around(AC, leg2, preset)
+        ids = [ld["id"] for ld in p["loads"]]
+        self.assertIn("BACK", ids)
+        self.assertIn("MIA", ids)
+        self.assertTrue(res["ok"], res["problems"])
+        self.assertEqual(len(ids) - 2 + len(dropped), len(preset))           # (every preset load kept or left out)
+        self.assertLessEqual(res["final"]["zfw_kg"], AC.mzfw)
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -724,6 +724,15 @@ class TestUnloading(unittest.TestCase):
 
 
 class TestVirtualAircraft(unittest.TestCase):
+    def test_fuel_truck_at_the_time_acceleration(self):
+        # (Mats) the simulated aircraft's fuelling runs at the loading's speed
+        from frankencargo.engine import virtual
+        for speed in (1, 10):
+            v = virtual.new(AC, 10000, 0.0)
+            v["refuel_to"] = 100000.0                                           # (the fuel truck connected)
+            virtual.tick(AC, v, 60.0, speed)
+            self.assertAlmostEqual(v["fuel_kg"], 10000 + virtual.REFUEL_KG_S * 60 * speed, delta=1)
+
     def test_power_doors_fuel_and_tipping(self):
         from frankencargo.engine import virtual
         v = virtual.new(AC, 10000, 0.0)

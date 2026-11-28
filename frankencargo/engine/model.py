@@ -48,6 +48,46 @@ MAX_FLIGHT_STOPS = 16               # (a Trip leg's stops: its own and the trip'
 AIRLINES = {"GTI": "Atlas Air", "MPH": "Martinair", "CLX": "Cargolux", "BAN": "CONAIR"}     # (Mats, 2026-11-28)
 
 
+def carry_through(prev_plan, prev_result, prev_leg, next_loads):
+    """(Trips, planning) the next leg's loads with this leg's ULDs for later airports in them: each as cargo already
+    aboard where this leg puts it ("aboard", "pin" = that position) -- or, if the next leg moved it (a preset: "through"
+    without "aboard"), where it was moved to (it comes off at the stop and is loaded again) --, "dest" counted on (one
+    stop less), "through" = {"leg": this leg, "pos": its position here}. The next leg's own loads follow (a clashing id
+    renamed); earlier through/aboard ones are replaced. Returns (loads, through ids)."""
+    rank = stop_rank(prev_plan)
+    placed = (prev_result or {}).get("placed") or {}
+    old = {ld["id"]: ld for ld in next_loads}
+    through, ids = [], set()
+    for ld in prev_plan["loads"]:
+        k = rank.get(ld["id"], 1)
+        if k < 2:
+            continue
+        pos = "+".join(placed[ld["id"]]["positions"]) if ld["id"] in placed else None
+        x = {key: v for key, v in ld.items() if key not in ("pin", "aboard", "dest", "through")}
+        if k - 1 >= 2:
+            x["dest"] = k - 1
+        prev = old.get(ld["id"])
+        if prev is not None and prev.get("through") and not prev.get("aboard"):
+            if prev.get("pin"):
+                x["pin"] = prev["pin"]                  # (moved there on the next leg: reloaded)
+        elif pos:
+            x["pin"], x["aboard"] = pos, True            # (stays where it is)
+        x["through"] = {"leg": prev_leg, "pos": pos}
+        through.append(x)
+        ids.add(ld["id"])
+    rest = []
+    for ld in next_loads:
+        if ld.get("through") or ld.get("aboard"):
+            continue
+        ld = dict(ld)
+        n = 2
+        while ld.get("id") in ids or any(y.get("id") == ld.get("id") for y in rest):
+            ld["id"] = "%s-%d" % (str(ld["id"])[:9], n)
+            n += 1
+        rest.append(ld)
+    return through + rest, ids
+
+
 def trip_route(route):
     """(Trips) a Trip's airports: three or more ICAO codes, an airport not twice in a row (a loop -- back to the start
     or via one airport twice -- is fine); raises LoadError otherwise."""
@@ -148,6 +188,10 @@ def clean_load(ac, d, i=0):
         out["dg"] = dg
     if d.get("aboard"):
         out["aboard"] = True                # (multi-stop: through cargo from the last leg, already in place)
+    th = d.get("through")
+    if isinstance(th, dict) and isinstance(th.get("leg"), int):
+        # (Trips) cargo from an earlier leg going on: that leg's number and where it is there ("pos", None: unplaced)
+        out["through"] = {"leg": th["leg"], "pos": str(th["pos"])[:40] if th.get("pos") else None}
     pin = str(d.get("pin") or "").strip().upper()
     if pin:
         names = pin.replace(" ", "").split("+")

@@ -124,8 +124,9 @@ def receive(v, msg):
         del v["printouts"][:-MAX_PRINTOUTS]
 
 
-def tick(ac, v, now):
-    """Moves doors, the APU and the fuel truck on; returns texts for the log."""
+def tick(ac, v, now, speed=1):
+    """Moves doors, the APU and the fuel truck on; returns texts for the log. speed: the loading's time acceleration
+    (Mats: the fuel truck works at it too)."""
     out = []
     dt = max(0.0, now - v["t"])
     v["t"] = now
@@ -153,7 +154,7 @@ def tick(ac, v, now):
         elif d["state"] == "moving" and not ok:
             d["until"] = (d["until"] or now) + dt                   # (no power: the door stops where it is)
     if v["refuel_to"] is not None:
-        step = REFUEL_KG_S * dt
+        step = REFUEL_KG_S * dt * max(1, speed or 1)
         if abs(v["refuel_to"] - v["fuel_kg"]) <= step:
             v["fuel_kg"], v["refuel_to"] = v["refuel_to"], None
             out.append("FUELLING COMPLETE: %s KG ON BOARD" % "{:,}".format(round(v["fuel_kg"])))

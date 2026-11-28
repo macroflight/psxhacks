@@ -1259,7 +1259,7 @@ def _unload_fuels(ac, plan, st):
     return [f]
 
 
-def start_unload(ac, plan, result, loaded, now, rng, speed=1, fuel_kg=None, teams=None, leg=None):
+def start_unload(ac, plan, result, loaded, now, rng, speed=1, fuel_kg=None, teams=None, leg=None, also_off=()):
     """An unloading state for what a finished loading put aboard (its state `loaded`); (state, None), or (None, why).
     leg (multi-stop, an intermediate stop: 1 = the first): only the loads for that stop come off; through cargo in
     their way comes off and goes back in afterwards (rehandled), the rest stays aboard."""
@@ -1270,7 +1270,8 @@ def start_unload(ac, plan, result, loaded, now, rng, speed=1, fuel_kg=None, team
     off = set(aboard)
     if leg is not None:
         rank = model.stop_rank(plan)
-        off = {i for i in aboard if rank.get(i) == leg}
+        # (Trips) also through cargo the next leg moved elsewhere: off here, loaded again there
+        off = {i for i in aboard if rank.get(i) == leg or i in set(also_off)}
     out = set(off)
     while True:                                     # (what's in the way of anything coming out comes out too)
         more = {j for j in aboard if j not in out and any(

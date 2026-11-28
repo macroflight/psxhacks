@@ -295,6 +295,52 @@ def check_plan(ac, plan):
 FALLBACK_TARGETS = (22.0, 20.0, 26.0)
 
 
+def preset_around(ac, plan, preset_loads):
+    """(Mats) a preset on a leg with cargo already aboard (Trips: "aboard"/"through" loads): those stay; the preset's
+    loads are added around them (an id clash renamed), dropping those that no longer fit (unplaced, then the heaviest
+    while over the MZFW). Tried with the onboard cargo where it is and with it free to move (taken off at the stop and
+    loaded again: "through" kept, "aboard" and "pin" dropped); the one keeping more of the preset wins, ties to staying.
+    Returns (plan, check_plan's result, dropped preset ids)."""
+    keep = [ld for ld in plan["loads"] if ld.get("aboard") or ld.get("through")]
+    ids = {ld["id"] for ld in keep}
+    extra = []
+    for ld in preset_loads:
+        ld = dict(ld)
+        n = 2
+        while ld["id"] in ids or any(y["id"] == ld["id"] for y in extra):
+            ld["id"] = "%s-%d" % (str(ld["id"])[:9], n)
+            n += 1
+        extra.append(ld)
+
+    def attempt(base):
+        dropped = []
+        p = model.clean_plan(ac, dict(plan, loads=base + extra))
+        loads = p["loads"]
+        r = check_plan(ac, p)
+        out = [i for i in r["unplaced"] if i not in ids]
+        if out:
+            dropped += out
+            loads = [ld for ld in loads if ld["id"] not in out]
+        top = ac.mzfw - ac.dow_kg - sum(ld["kg"] for ld in loads if ld["id"] in ids)
+        mine = sorted((ld for ld in loads if ld["id"] not in ids), key=lambda ld: -ld["kg"])
+        while mine and sum(ld["kg"] for ld in mine) > top:
+            dropped.append(mine.pop(0)["id"])
+        loads = [ld for ld in loads if ld["id"] not in dropped]
+        if dropped:
+            p = model.clean_plan(ac, dict(plan, loads=loads))
+            r = check_plan(ac, p)
+        return p, r, dropped
+    best = attempt(keep)
+    movable = [ld for ld in keep if ld.get("through") and ld.get("aboard")]
+    if movable and (best[2] or not best[1]["ok"]):
+        free = [{k: v for k, v in ld.items() if k not in ("aboard", "pin")} if ld in movable else ld for ld in keep]
+        other = attempt(free)
+        kept = lambda t: (t[1]["ok"], sum(ld["kg"] for ld in t[0]["loads"] if ld["id"] not in ids))
+        if kept(other) > kept(best):
+            best = other
+    return best
+
+
 def fuel_issues(ac, plan, r):
     """(Mats) what the planned fuel does wrong with this load: over the MTOW, the take-off CG (PSX's) out of limits."""
     f = r.get("final") or {}
