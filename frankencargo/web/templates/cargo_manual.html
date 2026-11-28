@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Cargo manual — PSCC Flight Centre</title>
+  {% include "_head.html" %}
+  <style>
+    .cm h2 { margin-top: 1.6em; }
+    .cm h3 { margin-top: 1.2em; }
+    .cm li { margin: .25em 0; }
+    .cm .proto { background: #fff4d6; border-left: 4px solid #d29b00; padding: 8px 12px; }
+    .cm table td, .cm table th { padding: 3px 10px 3px 0; text-align: left; vertical-align: top; }
+    .cm .toc li { margin: 0; }
+    .cm ol.steps { background: #f1f6fb; border-left: 4px solid #2d4660; padding: 10px 14px 10px 34px; }
+    .cm ol.steps li { margin: .5em 0; }
+    .cm .cl { max-width: 52em; }
+    .cm .cl h3 { margin: 1em 0 .2em; font-size: 1em; }
+  </style>
+</head>
+<body>
+  <div class="pscc-page cm">
+    <p><a href="{{ path_prefix }}/cargo">&larr; Cargo</a> · <a href="{{ path_prefix }}/docs">Flight Centre help</a></p>
+    <h1>📦 Cargo manual</h1>
+    <p class="proto"><b>Prototype.</b> Planning, loading, unloading and the simulated aircraft work. On a sim whose
+      frankenpush has its "allow loading" option, PSX's weights, CG and doors follow the loading; without it only PSX's
+      printer gets the messages. <b>Flight simulation only:</b>
+      the 747-400F figures are typical public ones and estimates, not approved for real weight and balance.</p>
+
+    <nav class="toc"><strong>Contents</strong>
+      <ul>
+        <li><a href="#overview">What it does</a></li>
+        <li><a href="#quickstart">Quickstart: with the Simfest Portal and BACARS</a></li>
+        <li><a href="#pages">The pages</a></li>
+        <li><a href="#flights">Planned flights and the simulator</a></li>
+        <li><a href="#trips">Trips</a></li>
+        <li><a href="#planning">Planning a load</a></li>
+        <li><a href="#checks">What Flight Centre checks</a></li>
+        <li><a href="#lir">Finishing the plan and the LIR</a></li>
+        <li><a href="#loading">Loading</a></li>
+        <li><a href="#hiccups">Hiccups, decisions and offloading</a></li>
+        <li><a href="#unloading">Unloading at the destination</a></li>
+        <li><a href="#tip">The aircraft on its tail</a></li>
+        <li><a href="#inspection">The crew's cargo inspection</a></li>
+        <li><a href="#psx">PSX and the crew</a></li>
+        <li><a href="#virtual">The simulated aircraft</a></li>
+        <li><a href="#stored">Copying, changes and undo</a></li>
+        <li><a href="#data">Where the numbers come from</a></li>
+        <li><a href="#changelog">Changelog</a></li>
+      </ul>
+    </nav>
+
+    <h2 id="overview">What it does</h2>
+    <p>Cargo plans and loads a Boeing 747-400 Freighter. You say what you want to carry; Flight Centre works out where
+      each piece goes, and in which order it can be loaded without the aircraft leaving its limits or sitting on its
+      tail. Then the loading itself is simulated in real time (or faster): doors open, loaders
+      drive up, each ULD comes in and is tied down, with the odd hiccup. On a sim whose frankenpush allows it, PSX's
+      zero fuel weight, CG and cargo doors follow pallet by pallet, and the crew gets the paperwork on PSX's printer.</p>
+
+    <h2 id="quickstart">Quickstart: with the Simfest Portal and BACARS</h2>
+    <p>A flight from start to finish, with Flight Centre doing the cargo, the Simfest Portal the flight plan and BACARS
+      the loading in PSX. (For PSX's weights and doors to follow the loading, the sim's frankenpush needs its "allow
+      loading" option.)</p>
+    <ol class="steps">
+      <li><b>Plan your load in Flight Centre Cargo</b>: on the Cargo page press <b>New flight</b>, choose your
+        <b>Simulator</b>, the airline, flight number and route, and build the load (add loads, or start from a preset).
+        Note the <b>load in kg</b> (the result's <i>Loads</i> line). Use the flight number in the Simfest Portal.</li>
+      <li><b>Plan the flight in the Simfest Portal</b>: enter the planned load as <b>Freight</b>, add any passengers,
+        extra fuel and so on, and generate the flight plan. Note the <b>block fuel</b>.</li>
+      <li><b>Back in Flight Centre Cargo</b>, enter the fuel: <b>Fuel remaining</b> -- what the aircraft has on board
+        before loading -- and <b>Planned fuel</b> -- the block fuel. Flight Centre doesn't fuel the aircraft, but it
+        checks that the CG stays within limits all through the loading, whenever the fuel goes in.</li>
+      <li>Press <b>Finish plan</b>.</li>
+      <li><b>Use manual turnaround</b> (not the automatic one): the automatic turnaround opens and closes the doors
+        itself and interferes with Flight Centre's door control.</li>
+      <li>With the aircraft on the ground, press <b>Clear ground crew to load</b>. Going to make some food meanwhile?
+        Tick <b>Loadmaster decides</b> and he answers the ground crew's questions himself.</li>
+      <li><b>Load the flight in BACARS.</b> PSX's zero fuel weight is set to the flight plan's figure for a moment, then
+        Flight Centre sets it back to the empty aircraft (or to whatever it has loaded so far) and takes it up pallet by
+        pallet as the cargo comes in.</li>
+      <li><b>Start fuelling</b> as usual (from the EFB or the portal).</li>
+      <li><b>Plan the flight</b> as usual.</li>
+      <li><b>Wait until loading is complete before you do the critical data</b> (take-off speeds, trim): it's common
+        for a pallet not to show up, so you may be lighter than planned. Use the <b>loadsheet Flight Centre prints</b>
+        on PSX's printer when the doors close as your final loadsheet (the final one BACARS prints should also have
+        the right figures).</li>
+    </ol>
+
+    <h2 id="pages">The pages</h2>
+    <ul>
+      <li><b><a href="{{ path_prefix }}/cargo">Cargo</a></b> (map menu): the <b>Planned flights</b>, the <b>Trips</b> with
+        their legs (each with its simulator, route and status), <b>New flight</b>, <b>New trip</b>, <b>Show completed
+        flights</b>, and the master sims (a usable one says where it is and what its cargo is doing, e.g. "On the ground at
+        EHAM -- loading in progress (12/22 aboard)"; its link opens the flight it's flying).</li>
+      <li><b>A flight's page</b> (<code>/cargo/flight/&lt;number&gt;</code>): its plan (shared by everyone looking at it --
+        changes show on every screen within seconds), the floor plan, the loading, the changes. The floor plan uses the page's whole width; the thin
+        status bar above it says what's going on, how many problems and warnings there are (hover for them) and has the
+        main buttons. While loading, the CG on the ground and the gross weight, ZFW and fuel now are shown above the main
+        deck. Below: <b>Result</b>, and <b>Flight data</b> and <b>Aircraft</b>. <b>Click a ULD</b> on the floor plan for
+        its card: where it is now (planned, on the ramp waiting for its door and its place in line, on the loader, turning
+        or moving inside, in position being locked and strapped down, strapped down, coming off, off), its contents,
+        weight (and the declared weight if it turned out different), size, position and doors, dangerous goods and stop,
+        and what can be done with it: while planning <b>Move to another position</b> (then click the position),
+        <b>Unpin</b> or <b>Remove from the plan</b>; while loading <b>Leave it behind</b> if it isn't aboard yet, or
+        <b>Offload</b> if it is (also after loading). Moving a ULD once loading has started isn't offered: offload it, or
+        abort and change the plan.</li>
+      <li><b>Your simulated aircraft</b>: a 747F that exists only in Flight Centre, chosen as a flight's simulator -- try
+        everything without PSX (<a href="{{ path_prefix }}/cargo/test">/cargo/test</a> opens the flight it's flying).</li>
+      <li><b>A trip's page</b>: its route, description and legs, and Copy.</li>
+    </ul>
+    <p>Any logged-in Flight Centre user may plan and load any flight, on any master sim.</p>
+
+    <h2 id="flights">Planned flights and the simulator</h2>
+    <p>A <b>Planned Flight</b> is one flight's cargo: not tied to a user or a simulator. Make one with <b>New flight</b>
+      on the Cargo page (or as part of a Trip).</p>
+    <ul>
+      <li><b>Simulator</b> (top of Flight data): which simulator flies it -- the master sims connected to Flight Centre and
+        your simulated aircraft, each with its tail number and type from Airframes (a warning if the tail number isn't
+        there). A flight can be planned and finished without one; it's needed to <b>load</b> it (or "Already loaded"),
+        and for the "made up to match the aircraft" preset. It can be changed freely until loading starts. While loading, the flight is locked to its simulator as long as that's connected. After loading it can be
+        changed (e.g. someone else flies the landing in their sim) -- make sure the new simulator has the expected ZFW.</li>
+      <li><b>Airline</b> (Atlas Air GTI, Martinair MPH, Cargolux CLX, CONAIR BAN), <b>Flight number</b> (the airline's
+        internal number -- it's suggested to use it in the Simfest Portal) and <b>Callsign</b> (the airline's ICAO code
+        plus the flight number unless you type another).</li>
+      <li><b>SUPRNMRY</b>: non-crew carried on the flight (FAA: "authorized persons") -- repositioning pilots, mechanics,
+        loadmasters, CONAIR staff, couriers, penguin handlers and so on; relief crew not included.</li>
+      <li><b>Route</b>: one departure and one destination. Each ULD's <b>Off at</b> is <b>Offload</b> (the default) or
+        <b>Remain on aircraft</b>: it isn't unloaded at the destination and simply stays aboard (the next flight starts
+        empty).</li>
+      <li>When the flight has landed and the unloading is complete, it's <b>completed</b>: no longer listed, but kept.
+        <b>Show completed flights</b> on the Cargo page lists them; <b>Copy</b> makes a new Planned Flight with the same
+        properties and load (no simulator, nothing loaded) to edit.</li>
+      <li><b>New flight</b> on a flight's page starts another flight on the same simulator; <b>Copy as a new flight</b>
+        copies this one.</li>
+      <li><b>Delete</b> (the Cargo page's lists, a flight's page, a trip's page; it asks first): a planned or completed
+        flight, or a whole trip with its flights -- not while loading is in progress or with the cargo aboard and not
+        yet unloaded. A trip's leg is deleted with its trip.</li>
+    </ul>
+
+    <h2 id="trips">Trips</h2>
+    <p>A <b>Trip</b> is a multi-stop journey for one aircraft: <b>New trip</b> on the Cargo page with an airline, a route
+      of three or more airports -- a loop is fine, e.g. <b>ESSA-EHAM-KMIA-EHAM-ESSA</b> -- and a description. It gets the
+      next trip number and a Planned Flight for each leg (ESSA-EHAM, EHAM-KMIA, ...); give each its flight number and
+      simulator on its page.</p>
+    <ul>
+      <li>A leg's ULDs can go to any airport the trip visits later: <b>Off at</b> lists them (an airport visited twice is
+        labelled with the leg that ends there, e.g. "EHAM (LEG 3)").</li>
+      <li>While you plan a leg, its ULDs for later airports appear at once in the next leg's plan as cargo already
+        aboard, where this leg puts them (marked "from leg N"; they can only be changed on the leg they're loaded on), and
+        so on down the trip. A <b>preset</b> on that next leg goes around them: the preset's ULDs that no longer fit are
+        left out (the change log names them). If letting an onboard ULD move keeps more of the preset, it's moved: it then
+        comes off at the stop and goes back on in its new place.</li>
+      <li>At the end of a leg only that airport's cargo comes off (with whatever is in its way, rehandled); the rest stays
+        aboard. The leg is then completed, and what's still aboard goes on to the next leg's flight as cargo already
+        aboard, pinned where it is (the same simulator is suggested). The next leg's load is planned around it.</li>
+      <li>When the last leg is completed, so is the trip. Completed trips are listed with <b>Show completed flights</b>;
+        <b>Copy</b> makes a new trip with every leg copied.</li>
+    </ul>
+
+    <h2 id="planning">Planning a load</h2>
+    <h3>Loads</h3>
+    <p>Each row of <b>Loads</b> is one piece of cargo: an ID, the ULD type, a description, a cargo code, the weight and
+      -- where the type doesn't fix them -- its length, width and height in inches, dangerous goods (e.g.
+      <code>UN3166 CL9</code>) and, if you want, a position.</p>
+    <table>
+      <tr><th>ULD</th><th>What it is</th></tr>
+      <tr><td>PMC / PAG</td><td>A 96×125 in / 88×125 in pallet: one main deck position, or one lower hold position if it's
+        no more than 64 in high.</td></tr>
+      <tr><td>PGA</td><td>A 20 ft pallet (96×238 in): two main deck positions, e.g. KR+LR.</td></tr>
+      <tr><td>AKE</td><td>An LD3 container: the AKE positions 43L/43R in the aft hold.</td></tr>
+      <tr><td>BULK</td><td>Loose cargo in the bulk hold (position 5), by weight.</td></tr>
+      <tr><td>OUT</td><td>Outsize: its own dimensions. It may take several positions -- a wide car both sides of a row, a long
+        pipe several rows, or both.</td></tr>
+    </table>
+    <p>Codes: GEN general, RMD vehicles, MACH machinery, HEA heavy, TEXT textiles, PER perishables, AVI live animals, VAL
+      valuables, MAIL, DG dangerous goods, COL cool chain. Vehicles, outsize, heavy loads and machinery need extra tie-downs
+      (longer to secure). <b>Last on, first off:</b> perishables, mail, live animals and valuables are put by a door and
+      loaded after everything else, so they can come off first.</p>
+    <h3>Positions</h3>
+    <p>Flight Centre places everything itself: heavy loads near the middle, then it balances the CG -- aiming at a ZFW CG
+      of about 24 % MAC, a little aft of the middle of the envelope (less fuel burn), away from both limits so a ULD
+      heavier than declared can't take the aircraft out of them. If the last on / first off loads by the door would leave
+      the CG far from that, the result asks the crew: <b>Keep them by the door</b> (the CG near a limit accepted) or
+      <b>Move them for a mid CG</b> (they may wait longer to come off -- perishables may perish). Until one is chosen the
+      plan can't be finished; "ask again" under the result clears the choice. The result, the loadsheet and the printer
+      give a <b>caution</b> when the ZFW or take-off CG is within 2 % MAC of a limit (the take-off limits are
+      estimates).</p>
+    <p>To put a load somewhere
+      yourself, click it on the floor plan (or its row), then click a position; for a load over several positions, the
+      position you click is one of them -- or type them in its <em>Position</em> field (e.g. <code>KR+LR</code>). Clear the
+      field to let Flight Centre choose again.</p>
+    <p>The floor plan shows the main deck (30 positions, nose left, right side above left) and the lower deck (forward
+      hold 11P-23P, aft hold 31P-43L/R, bulk 5) with the doors: the nose door, the main deck cargo door on the left aft,
+      the lower holds' doors and the bulk door on the right.</p>
+    <h3>Supernumeraries and the empty weight</h3>
+    <ul>
+      <li><b>SUPRNMRY</b>: the supernumeraries in the flight plan (the Simfest Portal's passengers). Each counts 100 kg in
+        the zero fuel weight, seated on the upper deck behind the flight deck; the loadsheet shows them in the traffic
+        load and PSX's ZFW includes them.</li>
+      <li><b>The aircraft</b>: its type, empty weight, MZFW and MTOW come from Flight Centre's <b>Airframes</b>, found by
+        PSX's tail number (hyphens don't matter: PSX's "SERKA" is Airframes' "SE-RKA"). They can't be changed on the Cargo
+        page: to use a different MZFW, change the airframe. Cargo can only be used when the tail number is in Airframes,
+        is a 747-400 Freighter (B744CARGO) and has all three weights set; otherwise the page says why. If that stops being
+        true during a loading or unloading (a different situation loaded, the airframe changed), it pauses, and after 5
+        minutes it's aborted. The MZFW is enforced; the MTOW is shown on the loadsheet. The <b>simulated aircraft</b> has
+        a <b>Simulate</b> choice: one of the freighters in Airframes, or a generic 747-400F with the standard weights
+        (not while cargo is aboard).</li>
+    </ul>
+    <h3>Kilograms or pounds</h3>
+    <p><b>Units</b>: weights are shown -- and typed -- in kg or lb. By default as PSX is set (frankenpush reports PSX's
+      kg/lbs setting), or the plan's own choice. The page, the LIR, the loadsheet and the printed loadsheet follow it;
+      the log keeps kg.</p>
+    <h3>Presets, fuel, tiedown</h3>
+    <ul>
+      <li><b>Load preset</b> replaces the loads with a ready-made load (general cargo, supercars, an engine through the nose
+        door, long pipes and a wide machine, a light load, a CONAIR special charter, or a random load of general goods: <b>light</b> (about 25-40 t),
+        <b>medium</b> (55-75 t) or <b>heavy</b> (within a few tonnes of the maximum zero fuel weight)).</li>
+      <li><b>Very forward CG</b> / <b>Very aft CG</b> rearrange the plan's loads for a zero fuel weight CG as near the
+        forward or aft limit as still checks out -- safe on the ground at every step of the loading -- and pin each load
+        where it ends up (Undo takes it back). How far forward a light load can go is limited by the empty aircraft's
+        own CG (29 % MAC).</li>
+      <li><b>Add CONAIR special</b> adds one of CONAIR's own: <b>frozen fish</b> (a pallet packed in dry ice -- dangerous
+        goods UN1845 class 9 on the NOTOC, code PES: kept cool, last on, first off) or a <b>golden stone sarcophagus</b>
+        (16 t and 16 ft long, on a 20 ft pallet, spread over two or three main deck positions -- only over the wing can take it, heavy-cargo tie-downs).</li>
+      <li><b>Fuel remaining</b> (left from the last flight; filled in from PSX or the simulated aircraft) and <b>Planned
+        fuel</b>: Flight Centre doesn't know when the fuel truck comes, so it checks every moment of loading with any fuel
+        in between. Both can be changed until loading starts, a finished plan too (it's checked again; if it no longer
+        checks out it goes back to planning). If the fuel puts the aircraft over the MTOW or its take-off CG outside the
+        limits, the crew chooses: <b>Change the load</b>, <b>Change the fuel</b>, or <b>Continue anyway</b> (noted on the
+        result; another fuel figure asks again). Fuel that leaves no safe loading order on the ground has to be changed,
+        or the load. <b>During loading</b> the planned fuel can still be changed: the order of the ULDs still to come is
+        checked again for it (and re-sequenced if needed). If no safe order is left, the loading waits for the crew:
+        <b>Change the fuel back</b>, offload something, or abort. Over the MTOW or the take-off CG limits (with a safe
+        order) the crew may also <b>Continue with the new fuel</b>.</li>
+      <li><b>Nose wheel tiedown available</b>: some stands can tie the nose gear down; that allows a further aft CG on the
+        ground while loading.</li>
+    </ul>
+    <h3 id="multistop">Cargo for later stops (Trips, remain on aircraft)</h3>
+    <p>When some ULDs go further than the destination (a Trip's later airports, or "remain on aircraft"), the floor plan
+      shows a band in each stop's colour on every ULD.</p>
+    <ul>
+      <li>Flight Centre places loads for an earlier stop where they can come out without moving anything else: by the main
+        deck cargo door and at the nose door end of the main deck, and by the lower hold doors. The cargo staying aboard
+        for later stops goes in between and goes on first, so the CG stays where it should.</li>
+      <li>The result says, for each stop, what comes off, what stays aboard and the aircraft's ZFW and CG with only the
+        through cargo. A ULD standing in the way of one that comes off earlier is <b>rehandled</b> there (off and back
+        on): a yellow warning names it. It happens when you pin loads, or when a container can only go somewhere deep
+        (an AKE at the back of the aft hold, say). Through cargo that leaves the CG outside the limits is warned about
+        too: the next leg's load has to balance it.</li>
+      <li>The LIR shows each ULD's stop and a multi-stop summary; the loadsheet adds the load for each destination.</li>
+      <li>The cargo left aboard after each stop is balanced on its own too (near the target CG), so it is safe on the
+        ground while it goes on first and while the stop's cargo comes off, and the next leg is within limits even if
+        nothing is added. The through cargo is loaded first and the stop's cargo after it, door by door.</li>
+      <li><b>At an intermediate stop</b> (arrival as usual: parked, brake set, engines off, beacon off) only that stop's
+        ULDs come off; through cargo in their way comes off and goes back in (the ramp says IN THE WAY / GOES BACK IN),
+        and the rest stays where it is. PSX's zero fuel weight goes down to the through cargo's. Then Flight Centre
+        waits for the next leg and unloads at the next stop -- everything at the last one. The Loading panel and the
+        monitor say which stop is next.</li>
+      <li><b>Adding cargo at a stop:</b> after unloading at an intermediate stop, <b>Plan the next leg (add cargo
+        here)</b> in the Loading panel starts the next leg's plan: the route from here on, the through cargo aboard
+        exactly where it is and at its actual weight (marked ABOARD; it can't be moved, changed or removed, and isn't
+        loaded again), and room for the cargo loaded here, each with its own stop. New loads never go where the cargo
+        aboard would be in their way. Finish it and clear the ground crew to load as usual: only the new cargo goes on,
+        and PSX's zero fuel weight starts from the through cargo's. (No new cargo? Finish it and use <b>Already loaded:
+        unload only</b>.) Unloading at the next stop then works from the new plan.</li>
+    </ul>
+
+    <h2 id="checks">What Flight Centre checks</h2>
+    <ul>
+      <li><b>Does everything fit?</b> Contour heights (96 in in the nose section, 118 in further aft, 113 in at the side
+        door; 64 in below), position weight limits, and the doors: the side door is 134×120 in, and a load that comes in
+        sideways must turn inside -- the wider it is, the shorter it must be (240 in at pallet width, 125 in at the door's
+        full width). The nose door takes up to 96 in high and 40 ft long, straight in. A load that fits no door is refused.</li>
+      <li><b>Maximum zero fuel weight</b> (276,691 kg) and the ZFW CG limits. Take-off weight, fuel and runways are the
+        flight planner's business, not this page's.</li>
+      <li><b>The order:</b> a ULD rolls along the deck from its door, so nothing may stand in its way: forward of the side
+        door the main deck fills front to back, nose door loads go in aft-most first, the holds deepest first. Among the
+        orders that allows, Flight Centre picks one whose every step keeps the aircraft safe on the ground: the nose gear
+        must carry at least 3 % of the weight (or the tiedown holds it down) and at most 36,350 kg, and the CG mustn't go
+        too far forward.</li>
+      <li><b>Temperatures:</b> per compartment -- main deck forward and aft, the lower forward hold, the lower aft hold with
+        the bulk -- from the cargo: live animals want it warm (HIGH), perishables and the cool chain cool (LOW), the rest
+        NORMAL; the aft cargo heat ON for live animals in the aft hold, OFF for perishables there, else as required. Live
+        animals and perishables in one compartment is a problem to fix (put one of them elsewhere). The result, the LIR,
+        the loadsheet and the crew's printer say what to set.</li>
+      <li><b>Fuelling:</b> every step of the loading is checked with any fuel between the remaining and the planned, so
+        the fuel may go in at any time. The CG chart shows each step with the remaining and the planned fuel, against the
+        aft limit on the ground.</li>
+    </ul>
+
+    <h2 id="lir">Finishing the plan and the LIR</h2>
+    <p>When the pill top right says <b>PLAN OK</b>, press <b>Finish plan</b>: the plan is locked (<b>Change plan</b>
+      unlocks it). <b>Loading instruction (LIR)</b> opens the printable loading instruction and report: both decks with
+      what goes where, the load register in loading order with the door each uses, the load summary, dangerous goods
+      grouped as a NOTOC, special handling (outsize, vehicles, perishables...) and last on / first off loads.</p>
+
+    <h2 id="loading">Loading</h2>
+    <ul>
+      <li><b>Pause loading</b> (in the status bar above the floor plan, also for unloading): the ground crew finishes
+        whatever is already moving or being strapped down and then waits; no new ULD is started, the doors stay open.
+        <b>Resume</b> carries on. Everyone looking at the page sees who paused it, and the printer says so.</li>
+      <li><b>Clear ground crew to load</b> (in the Loading panel, once the plan is finished) starts it -- the explicit
+        signal to the ground crew. Pick the <b>Speed</b> first if you like (real time, or ×2 to ×60), and the <b>Tie-down
+        teams</b> on the main deck (1-4; more teams lash more loads at once). Both can be changed while loading.</li>
+      <li>The doors this load needs open, the loaders drive up, and every door works through its own list at the same time.
+        A ULD rolls in, and once it's in position the door is free for the next one while a tie-down team secures it (a
+        plain ULD in the floor locks in a minute; vehicles, outsize, heavy and machinery take much longer). If every team is
+        busy with one waiting, the door waits.</li>
+      <li>A door only starts a load if whatever is under way can finish without the aircraft leaving its ground limits.</li>
+      <li>The <b>floor plan</b> shows every ULD: faint (to come), pulsing amber (in transit), amber outline (securing),
+        solid (in place, secured), red (offloading / not loaded); open doors green. Below it <b>the ramp</b> shows, per door,
+        the ULD on the loader and those waiting beside the aircraft, in order.</li>
+      <li>The Loading panel shows each door, the progress, ZFW and CG, the <b>estimated completion</b> (a UTC time at the
+        current speed; hiccups move it) and the log, each line stamped with the real UTC time it happened.</li>
+      <li>When everything is aboard and secured, the doors close and the <b>loadsheet</b> goes to the crew's printer.</li>
+      <li>The <b>LIR</b> then gets its <b>loading report (as loaded)</b>: when loading was complete, every deviation from the
+        instruction (not loaded, left behind, offloaded, weights that differed, re-plans) and the crew's inspection --
+        what the loading supervisor signs back to load control.</li>
+      <li>The <b>final loadsheet</b> (the crew's document, built from that report and the fuel) is issued once the doors are
+        closed and every inspection finding is fixed: dry operating weight, traffic load, ZFW and take-off weight against
+        their maximums with their CGs and limits, the take-off trim PSX's FMC gives for that weight and CG (check TAKEOFF REF), the load per compartment,
+        last-minute changes, the NOTOC and special instructions. The captain presses <b>Accept loadsheet</b> once it
+        checks out against the fuel, the flight plan and the NOTOC; who accepted it and when is kept. Offloading after
+        that makes a new edition, to be accepted again.</li>
+      <li><b>Abort loading</b> stops it (and clears its log); <b>New plan</b> during loading asks, then aborts it and starts
+        a new plan. On the simulated aircraft the cargo comes off again; on a real sim PSX's weights stay as they are.</li>
+    </ul>
+
+    <p>On the floor plan a <b>⚒ badge</b> marks every ULD a tie-down team is strapping down (or, unloading, taking the
+      straps off) right now -- a dashed one waits for a team -- and every ULD on a loader is a <b>dashed outline of its own size moving
+      along its way</b> (the ramp says ON THE LOADER, TURNING, INSIDE → its position, and the loader RAISING or
+      LOWERING): through the main deck cargo door it comes in sideways, as it will lie, and rolls along its lane to its
+      position -- only a load longer than the door is wide (a 20 ft pallet) comes in end first and is turned on the ball
+      mat in the middle of the doorway; by the nose door and the lower hold doors it comes straight in; unloading
+      the other way round. Just a picture of where the work is going on, at the loading's speed. The zero fuel weight (and PSX's) goes up as a ULD
+      passes the door and down as it goes out through it, and the CG follows it as it rolls (PSX's CG is updated at most once a minute for that; the weight at once). A gauge above the main deck shows the CG range allowed
+      on the ground at the present weight as a green bar (from the forward ground limit or the nose gear's maximum load to
+      the tail-tip limit or the tiedown's) and the CG now, with the fuel really on board, as a pointer on it (red outside
+      the range). Every placed ULD also has
+      a faint dotted outline of its real size inside its position (an outsize load across the positions it covers).</p>
+    <p><b>Door order</b> (as a real 747F loadmaster does it): the ground crew opens the lower hold doors right away, as
+      the entry door L1 opens; the loadmaster opens L1, walks back to the main deck cargo door and opens it, and only once
+      that one is working goes forward to open the nose door. The same after landing, for unloading.</p>
+    <p><b>The loader stages the next ULD</b> (main deck loaders have two platforms and cycle continuously): while one ULD
+      rolls in, the loader brings the next up and holds it at the door (the ramp says ON THE LOADER, and the loader line
+      LOADER UP WITH ..., WAITING); it goes in as soon as the one before is in position -- only one ULD moves inside
+      through a door at a time.</p>
+    <p><b>Download log</b> (in the Loading panel, during and after a loading) saves everything about it as one file --
+      the plan, the positions, the doors, queues and jobs, every event and change, the Flight Centre version, and a trace
+      of every decision with the numbers behind it (each ULD started with its door and times, what held a door up and
+      why, staging and re-sequencing, hiccups, questions and answers, weights and CG after each ULD, what was sent to
+      PSX, the fuel). Send it with a bug report.</p>
+    <p><b>Extra pallets.</b> Now and then Load Control asks whether you can take one or two more pallets: their weight,
+      where they'd go and, if a ULD already aboard is in the way, that it would have to come off and go back in. They
+      never ask for anything impossible (a free position, within the maximum zero fuel weight and the CG limits, safe on
+      the ground at any fuel). <b>Accept them</b> and they reach the ramp in 5-15 minutes and go in last (an LMC; the
+      plan, the LIR and the loadsheet include them) -- a late request means a late departure; or <b>Decline</b>. The
+      loadmaster, when he decides, accepts unless something has to come off. How often follows "Cargo problems".</p>
+    <h2 id="hiccups">Hiccups, decisions and offloading</h2>
+    <p>Two selectors next to the speed set how eventful a loading is (also changeable while it runs; they carry over to
+      the unloading): <b>Team</b> -- the <b>CONAIR Trainee Loadmaster with ramp apprentices</b> (two and a half times the
+      handling problems -- stuck pallets, loader breakdowns, jammed locks, damage, inspection findings -- and 20 % slower),
+      the <b>Flight Loadmaster with ramp agents</b> (normal) or the <b>Senior Loadmaster with the A-team</b> (a third of
+      the problems, 10 % quicker); and <b>Cargo problems</b> -- rare, normal or frequent: delayed and missing ULDs,
+      ULDs heavier than declared, customs holds. A ULD can turn out heavier than its paperwork says: the ground crew
+      spots it at the door (an LMC before it goes in), or Load Control finds it checking the paperwork after it's
+      aboard (an LMC; if the aircraft is then unsafe or over the maximum zero fuel weight you're asked to take it off
+      again or abort).</p>
+    <p>The doors work in parallel, so the loading never follows the planned order exactly. If no door can safely bring
+      in its next ULD (say it would overload the nose gear), Flight Centre first re-sequences the rest of the load from
+      what's aboard and carries on (the log says so). Only if no order works does it ask: <b>Leave it behind</b> (not
+      loaded, an LMC), <b>Offload selected</b> (choose the ULDs to take off in the offload list under the door cards
+      first) or <b>Abort loading</b>.</p>
+    <p>While a question waits for an answer, only new ULDs wait: what's under way -- a ULD on the move, tie-down teams
+      strapping down, doors, a loader repair, a late ULD on its way -- goes on. <b>Loadmaster decides</b> (next to the
+      speed and tie-down teams, before or during loading) has the loadmaster answer every question himself, never with
+      an abort: a delayed ULD is loaded last if a re-plan allows, else waited for if it's due within half an hour, else
+      left behind; a ULD the load can't do without is waited for; one that can't go on safely is left behind. The log
+      says what he decided. Offloading several ULDs at once takes whatever is in their way off -- and back in -- only
+      once.</p>
+    <ul>
+      <li>A ULD <b>is delayed</b> (expected in a while): loading stops and the loadmaster decides -- <b>wait for it</b> (its
+        door stands idle), <b>load it last (re-plan)</b>: it goes to a position nothing else has to pass, its own or swapped
+        with a not-yet-loaded ULD of the same size nearer the door, everything else is loaded first and it goes in when it
+        arrives (offered only if that's safe; the LIR's positions follow), <b>leave it behind</b> (a last-minute change,
+        LMC, if safe without it), or <b>abort</b>.</li>
+      <li>A ULD <b>doesn't come at all</b>: Flight Centre re-plans the rest without it; if that's safe, loading goes on and the
+        missing weight is an LMC. If not, it stops and asks: <b>wait</b> for it, <b>offload</b> something, or
+        <b>abort</b>.</li>
+      <li>A ULD <b>stuck in the door</b>: a delay. A <b>loader breaking down</b>: its door card says "LOADER BROKEN -- REPAIR
+        ~n MIN" and counts down (the other doors carry on); <b>Call a replacement loader</b> brings one up in about 8
+        minutes instead; the log says when it's repaired or the replacement is in position. A <b>weight discrepancy</b>:
+        an LMC.</li>
+      <li><b>Offloading</b> (choose loads in the list, <b>Offload selected</b>; also after loading -- the doors open again):
+        whatever stands between the load and its door comes off first, nearest the door first, then the load, then the
+        others go back in. Every step is checked like loading.</li>
+    </ul>
+
+    <h2 id="unloading">Unloading at the destination</h2>
+    <p>After a loading, Flight Centre follows the flight: it sees the aircraft <b>airborne</b>, then <b>on the ground</b>
+      again, and once it's parked -- <b>parking brake set, all engines off and the beacon off</b> (until the beacon is off
+      the ground crew may not approach) -- unloading <b>starts by itself</b>, at the loading's speed and tie-down teams.
+      Until then the Loading panel says where it stands ("landed -- waiting for: beacon off"). <b>Start unloading now</b>
+      starts it by hand (asking first if the aircraft isn't parked at the destination) -- for a sim whose frankenpush
+      doesn't report those yet.</p>
+    <ul>
+      <li>Everything comes off, in an order in which nothing still aboard stands in a load's way and every step is safe on
+        the ground with the fuel really on board: taking the forward holds off first is how a 747F sits on its tail.
+        Perishables, mail, live animals and valuables come off first, safety permitting.</li>
+      <li>Tie-down teams untie ahead; the doors roll out loads already untied. Hiccups: a lock that won't come free, a
+        customs hold (the ULD stays aboard until released), damage found as it comes off.</li>
+      <li>The floor plan shows what's aboard, untying, coming off and off; the ramp what comes off next. PSX's zero fuel
+        weight goes down pallet by pallet to the empty aircraft, and the doors close at the end.</li>
+      <li>The <b>Unloading report</b> lists every ULD off in order (with the minute and door), damage, holds and the
+        dangerous goods accounted for; the printer gets the start and the end. Then <b>New plan</b> starts the next leg.</li>
+      <li>On the simulated aircraft: <b>Fly to destination</b> (with the fuel left on arrival), then set the parking brake,
+        shut down the engines and switch the beacon off.</li>
+    </ul>
+    <h2 id="control">CONAIR Load Control</h2>
+    <p><b>CONAIR Load Control</b> (<code>/cargo/control</code>, linked from the Cargo page) shows every ULD in the
+      system -- on every sim's current plan, simulated aircraft included -- where it is and where it's going, refreshed
+      every 5 seconds. Read-only.</p>
+    <ul>
+      <li><b>The table</b>: each ULD's contents, weight, dangerous goods, its state (PLANNED, AT THE RAMP, DELAYED, ON THE
+        LOADER, SECURING, ABOARD, IN FLIGHT, LANDED, CUSTOMS HOLD, COMING OFF, DELIVERED, NOT LOADED, OFFLOADED), where it
+        is (an airport or the aircraft), where it's going (its stop), the ETA for those bound for the next stop of an
+        aircraft in flight (the FMC's), the aircraft and its position aboard. Click a heading to sort.</li>
+      <li><b>The aircraft</b>: each one's flight and route, what it's doing (planning, loading, airborne for the next
+        stop, landed and what it waits for, unloading -- an open decision or a tail tip in red), its ULDs, ZFW and CG,
+        progress and time left, and links to its Cargo page and monitor view. Click one to show only its ULDs.</li>
+      <li><b>The map</b>: the airports of every route, each with how many ULDs are inbound (click one to show what's
+        there, coming or going), the routes, and the aircraft -- in flight where they are, on the ground at their
+        airport.</li>
+      <li><b>Filters</b>: airport, aircraft, state (or everything not yet delivered), dangerous goods only, a search, and
+        ULDs delivered in the last 24 hours.</li>
+    </ul>
+    <h3 id="monitor">The monitor view (an iPad beside the sim)</h3>
+    <p><b>Monitor view</b> (top right of a sim's Cargo page; <code>/cargo/&lt;sim&gt;/monitor</code>) is made for keeping an
+      eye on loading or unloading on a tablet in landscape: the floor plan and the ramp as large as the screen allows, a
+      bar with what's happening (loading, unloading, airborne, landed and what it waits for, paused) and the expected
+      completion in UTC, the progress, weights and every door's card under it. News -- hiccups, last-minute changes,
+      loaders in position, completion -- pops up bottom right for a few seconds (tap one to dismiss it); a question
+      for the crew (a delayed ULD, say) opens as a dialog with big buttons. The screen stays on while it's open (on
+      iPadOS 16.4 and later, after the first tap). Everything else -- planning, speed, offloading -- is on the full page
+      (<b>&larr; Full page</b>). Someone else's simulated aircraft can be watched the same way, read-only.</p>
+    <h3 id="unloadonly">Unloading only (already loaded)</h3>
+    <p>When the cargo is already aboard -- the flight moved here from another master sim, or you only fly the approach and
+      landing -- finish the plan and press <b>Already loaded: unload only</b> instead of clearing the ground crew to load.
+      There is no loading: the plan counts as loaded as planned (doors closed), the printer gets a short note with the
+      cargo temperatures and the aft cargo heat, and Flight Centre follows the flight from there -- already airborne if the
+      sim is in the air, else waiting for the take-off -- and unloads it when parked at the destination (or with <b>Start
+      unloading now</b> if the sim is already there). PSX's weights aren't touched until the unloading starts; from then
+      its zero fuel weight goes down from the full aircraft. The LIR's loading report says it was loaded before Flight
+      Centre took over.</p>
+    <p>Joining a flight whose load nobody planned here (it's already flying, with BACARS's or someone's ZFW and CG): pick
+      <b>Made up to match the aircraft's ZFW and CG</b> in the presets and <b>Load preset</b>. Flight Centre takes PSX's
+      zero fuel weight and works its ZFW CG out of the CG with fuel PSX reports, then makes up pallets on fixed positions
+      (main deck and lower holds) whose weights give exactly that ZFW and CG; the planned and remaining fuel become
+      what's aboard now. A CG outside the limits, or a ZFW over the maximum, is made up at the nearest limit (the page
+      says so). Then <b>Finish plan</b> and <b>Already loaded: unload only</b>. It needs frankenpush's "allow loading"
+      option (which sends the ZFW and CG). To try it on the simulated aircraft: <b>Fly to destination</b> (it works without
+      a loading too), type a ZFW and ZFW CG under <b>Weights set like BACARS</b> and press <b>Set ZFW and CG</b>, then use
+      the preset.</p>
+    <p>To move a loaded flight from one master sim to another: change its <b>Simulator</b> after loading (make sure the
+      new one has the expected ZFW).</p>
+
+    <h2 id="tip">The aircraft on its tail</h2>
+    <p>Flight Centre's order is only safe for the fuel the plan assumed. It checks the aircraft all the time with the fuel
+      really on board (from PSX, or the simulated aircraft's fuel truck): a plan that wanted fuel before loading and got
+      none, or fuel taken off at the wrong moment, can sit it on its tail. Then the loading stops, a red banner covers the
+      page -- the Head of Load Control has invited you to tea, there will be no biscuits, and the flight is cancelled --,
+      the crew's printer says so, and a sim with frankenpush's cargo option shows a red FLIGHTCENTRE warning on EICAS.
+      <b>Right the aircraft, repair the damage and fit a tail support strut</b> puts it back: the strut keeps it off its
+      tail for the rest of that loading, which carries on (the loadsheet reminds the crew to remove it).</p>
+
+    <p><b>Simulate a tail tip</b> (in the Loading panel while loading or unloading is going on) does the same on any
+      aircraft, a PSX one too: Flight Centre sits it on its tail, frankenpush raises its red EICAS warning (PSX itself
+      never tips).</p>
+    <h2 id="inspection">The crew's cargo inspection</h2>
+    <p>As soon as the last ULD is strapped down the crew starts walking the main deck by itself (5-10 minutes at the
+      chosen speed). They may find a loose strap, a chain not tensioned, a missing chock, a lock not engaged -- likelier
+      on lashed loads. <b>Ask ground crew to fix</b> (each, or all) calls the ground crew back; they fix them one after
+      another, and the floor plan shows them (⚒) at the ULD they're working on. With <b>Loadmaster decides</b> on,
+      everything found is sent to be fixed at once. <b>Crew: inspect again</b> has them look again afterwards. The
+      results go to the printer.</p>
+    <h3 id="fuelling">Fuelling and the loadsheet</h3>
+    <p>Flight Centre follows the fuel on board throughout (PSX's tanks through frankenpush, or the simulated aircraft's
+      fuel truck): unknown at first, <b>fuelling</b> once it rises, <b>complete</b> once it stops rising (and fuelling
+      again if it rises again later). The Loading panel shows it. When loading is complete the final loadsheet is
+      <b>held</b> -- the panel says so -- until the fuelling is complete and the crew's inspection is done with nothing
+      left open (if fuelling was never seen, once the planned fuel is aboard). It's then printed on PSX's printer with the
+      fuel actually on board.</p>
+
+    <h2 id="psx">PSX and the crew</h2>
+    <ul>
+      <li><b>Printer:</b> loading started (who cleared it), pauses and why, LMCs, decisions, inspection results, the tail tip,
+        and the final loadsheet (payload, ZFW and CG, fuel, take-off weight and CG, LMCs, NOTOC, what
+        to offload first, tiedown/strut to remove). <b>Aircraft printer</b> (below the Loading panel) chooses which kinds
+        of message are printed on that sim: progress (started, complete, paused, aborted), decisions, LMCs, the
+        inspection, customs holds and damage, the loadsheet, the tail tip. Every kind is printed until switched off; the
+        setting stays with the sim, and only its owner or an admin can change it (your own simulated aircraft: you). The
+        Cargo page always shows every message.</li>
+      <li><b>Notifications:</b> decisions, LMCs, the crew's inspection, a loading or unloading ending (complete or
+        aborted), anything else complete (fuelling, the loadsheet's hold) and pauses are highlighted in yellow in the
+        loading log and shown as a browser notification -- not routine news such as pallets arriving or loaders in
+        position. Tick "Notifications" in the Loading bar to let the browser show them (it asks once); untick it to stop
+        them in that browser.</li>
+      <li><b>PSX's weights and doors</b> (only with frankenpush's "allow loading" option, which the sim's owner turns on):
+        loading starts by setting PSX's zero fuel weight to the empty aircraft (a resumed loading carries on from what's
+        aboard); after each step PSX's zero fuel weight and CG are set (the CG within 8.5-33 % MAC, all PSX takes), and
+        if PSX ever reports something else (a reconnect, a situation reloaded) they're set again. frankenpush opens and
+        closes PSX's nose and cargo doors -- and the entry door L1: open from the start of loading until the captain
+        accepts the loadsheet (the ground crew has left), and open again when unloading starts; Flight Centre waits for PSX to report each door open or closed, and closes
+        every cargo door at the end (and on an abort).</li>
+      <li><b>Power:</b> the doors and the cargo handling system need ground power (EXT PWR available) or the APU running;
+        without it the loading pauses and says so.</li>
+      <li>The page says whether PSX's weights will move or the loading is "simulated only".</li>
+    </ul>
+
+    <h2 id="virtual">The simulated aircraft</h2>
+    <p>Everyone has one (<a href="{{ path_prefix }}/cargo/test">/cargo/test</a>), standing in for PSX and frankenpush, with
+      its own plan and loading. It starts cold and dark:</p>
+    <ul>
+      <li><b>Electrics:</b> <b>Plug in ground power</b> or <b>APU start</b> -- either powers the doors and cargo handling.</li>
+      <li><b>Doors</b> move only with power; <b>Weight and balance</b> shows ZFW, fuel, gross weight and CG, the nose gear load
+        (and its maximum) and the aft limit on the ground, with a CG bar.</li>
+      <li><b>Fuel truck:</b> fuel or defuel to any figure, or to the plan's planned fuel, at about a tonne a minute (faster at the loading's speed: x10 is ten tonnes a minute) -- any time,
+        also when the plan says not to.</li>
+      <li><b>Mishaps:</b> <b>Simulate aft-CG event</b> -- an unlocked pallet rolls aft and it sits on its tail.</li>
+      <li><b>Printer</b> and <b>aircraft log</b>: what the crew would get, and what the aircraft did.</li>
+    </ul>
+    <p>Other users can watch yours (and you theirs) from the Cargo page, but only watch. A loading under way, with its
+      simulated aircraft, survives a Flight Centre restart.</p>
+
+    <h2 id="stored">Copying, changes and undo</h2>
+    <ul>
+      <li><b>Copy</b>: any flight (its page's <b>Copy as a new flight</b>, or a completed one in the list) becomes a new
+        Planned Flight with the same properties and load, without a simulator. The old stored plans are Planned Flights
+        now, without a simulator.</li>
+      <li><b>Changes</b> lists who changed what in the plan, and when: loads added, removed or changed, fuel, status, loading
+        actions.</li>
+      <li><b>Undo</b> (or Ctrl+Z outside a text field) takes back your last changes to the plan.</li>
+    </ul>
+
+    <h2 id="data">Where the numbers come from</h2>
+    <p>The <a href="{{ path_prefix }}/cargo/technical"><b>technical data page</b></a> lists every limit and assumption
+      the planner uses -- weights, CG limits, ground checks, positions, floor loading, doors, fuel, times and hiccups --
+      with its source or marked as an estimate, for a real loadmaster to review.</p>
+    <p>Position layout, balance arms, contours, doors and the nose gear limit follow Boeing's 747-400F weight and balance
+      manual excerpts (in a public NTSB docket) and Boeing's 747-400 airport planning document; weights are Boeing's (MZFW
+      610,000 lb). The empty aircraft's CG, the fuel tank arms, position weight limits, lower hold arms and loading times
+      are estimates (times after crews' reports: a full 747F turn takes 60-90 minutes). Flight simulation only.</p>
+
+    <h2 id="changelog">Changelog</h2>
+    <div class="cl">
+      <h3>2026-11-28</h3>
+      <ul>
+        <li>The aircraft's type, empty weight, MZFW and MTOW come from Airframes by PSX's tail number, and can't be
+          changed on the Cargo page; a tail number that isn't a 747-400F in Airframes can't use Cargo (a loading under way
+          pauses, then is aborted). The simulated aircraft can stand in for any freighter in Airframes.</li>
+        <li>The fuel can be changed until loading starts; over the MTOW or the take-off CG limits, the crew chooses to
+          change the load, the fuel, or continue anyway.</li>
+        <li>New layout: the floor plan uses the whole page width with a thin status bar above it (the status in brief, the
+          number of problems and warnings -- hover for them -- and Finish, Clear ground crew to load, Change plan, LIR,
+          loadsheet, Abort); the gross weight, ZFW and fuel now are shown beside the CG on the floor plan; Result, and
+          Flight data (flight, SUPRNMRY, route, fuel) with the Aircraft, below it.</li>
+        <li>Click a ULD on the floor plan for its card: where it is now, contents, weight, and what can be done with it
+          (move, unpin or remove while planning; leave behind or offload while loading).</li>
+        <li>The planned fuel can be changed during loading: the rest of the loading order is checked again; if it no
+          longer works, or the take-off weight/CG goes out of limits, the crew decides.</li>
+        <li>Pause loading / Resume (also unloading) in the status bar.</li>
+        <li><b>Planned Flights and Trips</b>: Cargo is organised by flight, not by sim. Each flight has its own page and a
+          Simulator choice; airline, flight number and callsign; cargo can remain on the aircraft; completed flights are
+          kept and can be copied. A Trip (three or more airports, loops allowed) has a flight per leg, and cargo for
+          later airports stays aboard into the next leg. Stored plans are now flights without a simulator; a flight with
+          several stops is a Trip.</li>
+        <li>Planned flights and trips can be deleted (with a confirmation).</li>
+        <li>A flight can be planned without a simulator: it's only needed to load it.</li>
+        <li>Trips: ULDs for later airports appear in the next legs' plans while planning; a preset there goes around them.</li>
+        <li>The simulated aircraft's fuel truck works at the loading's speed.</li>
+      </ul>
+      <h3>2026-11-27</h3>
+      <ul>
+        <li>Decisions, LMCs, the inspection, completions and pauses are highlighted in the loading log and shown as
+          browser notifications ("Notifications" in the Loading bar).</li>
+        <li>Choose which kinds of Cargo message go to a sim's printer (Aircraft printer, below the Loading panel; the
+          sim's owner or an admin).</li>
+        <li>The loadsheet's take-off stab trim is now PSX's FMC's own figure for the weight and CG (measured on a PSX
+          stack); it was too low at aft CGs.</li>
+        <li>The CG with fuel now matches PSX's (measured on a PSX stack): the CG written to PSX and the take-off CG on the
+          result and the loadsheet. FTECH1's 32 % take-off CG comes out as 32 % here too.</li>
+        <li>The planner aims at a mid CG (slightly aft) and keeps away from the limits; when perishables, mail etc. by
+          the door would put the CG near a limit, the crew chooses: keep them there or move them.</li>
+        <li>A caution on the result, the loadsheet and the printer when the ZFW or take-off CG is near a limit.</li>
+        <li>The Cargo page's list of sims says where each one is and what its cargo is doing, instead of just
+          "Ready".</li>
+        <li>A loading on a real sim no longer stalls after a restart, and a sim can't end up with two loadings driving
+          PSX at once (FTECH1).</li>
+        <li>An extra pallet the loadmaster accepts is kept in the plan as well.</li>
+      </ul>
+      <h3>2026-11-25</h3>
+      <ul>
+        <li>A long load turning in the side doorway needs the door row and the next row clear: nothing goes there
+          before it.</li>
+        <li>The loadsheet says when it starts waiting for fuel.</li>
+        <li>Entry door L1 and the upper deck ladder on the floor plan: down when L1 opens, raised when the first ULD
+          is moved past it, lowered once none more must pass and the positions around it are strapped down.</li>
+        <li>Kilograms or pounds (as PSX is set, or per plan).</li>
+        <li>Extra last-minute pallets offered by Load Control.</li>
+        <li>"Download log" for bug reports.</li>
+        <li>The CG and its ground limits on the floor plan; a re-plan the loadmaster makes himself now reaches the
+          floor plan and LIR.</li>
+        <li>A plan's own MZFW and MTOW, empty weight and supernumeraries (SUPRNMRY, 100 kg each).</li>
+        <li>The fuelling followed and the loadsheet held until it's complete; the crew's inspection starts by itself
+          once the last ULD is secured (the loadmaster fixes what it finds); the ground crew shown at work on a
+          fix.</li>
+        <li>The loader brings the next ULD up while one rolls in (one moving inside at a time).</li>
+        <li>Boeing's main deck position limits by zone (nose 3,720 / forward 4,808 / over the wing 8,210 / aft 4,808 /
+          tail 2,041 kg) and the ULDs' own maximum weights; the nose gear jack for nose door loads over 50,000 lb.</li>
+        <li>The technical data page (every limit with its source).</li>
+        <li>The team selector (Trainee, Flight or Senior Loadmaster) and the cargo problems selector; ULDs heavier
+          than declared, spotted at the door or found in the paperwork.</li>
+        <li>The doors open in a real loadmaster's order (lower doors at once, then the main deck cargo door, then the
+          nose door).</li>
+        <li>"Loadmaster decides" for a crew away from the screen; questions hold up only new ULDs.</li>
+        <li>A stuck loading is re-sequenced instead of stopping; offloading several ULDs takes what's in their way off
+          once.</li>
+        <li>No fuelling restrictions (there never are any within the limits).</li>
+        <li>Very forward / very aft CG; random loads light, medium, heavy; "Simulate a tail tip" for any
+          aircraft.</li>
+        <li>CONAIR specials (frozen fish, a golden stone sarcophagus).</li>
+        <li>The floor plan shows tie-down teams at work and every ULD moving in and out at its real size; PSX's ZFW
+          changes as a ULD passes the door.</li>
+        <li>CONAIR Load Control.</li>
+        <li>Multi-stop flights: planning, unloading at a stop, adding cargo there.</li>
+        <li>The iPad monitor view.</li>
+        <li>Unloading only (already loaded), and a load made up from the aircraft's ZFW and CG.</li>
+        <li>The quickstart with the Simfest Portal and BACARS.</li>
+      </ul>
+      <h3>2026-11-24</h3>
+      <ul>
+        <li>Unloading at the destination, started by itself once parked.</li>
+        <li>Temperatures and the aft cargo heat; entry door L1; loader repairs and replacement loaders.</li>
+        <li>The tail tip and the tail strut; the crew's cargo inspection; the as-loaded report and the final loadsheet
+          with the captain's acceptance.</li>
+        <li>Last on / first off; delayed ULDs loaded last.</li>
+        <li>The Cargo API; PSX's ZFW, CG and doors following the loading.</li>
+      </ul>
+      <h3>2026-11-23</h3>
+      <ul>
+        <li>Cargo planning and loading for the 747-400F: the floor plan, outsize loads, the load order, the simulated
+          aircraft, stored plans, the changelog of each plan, undo.</li>
+      </ul>
+    </div>
+  </div>
+</body>
+</html>

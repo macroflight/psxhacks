@@ -16,8 +16,8 @@ A patch release needs no changelog reminder. A minor release gets a
 suggestion to add a changelog entry. A major release requires typing "YES"
 to confirm the changelog has actually been updated.
 
-<addon> is one of: frankenboostproxy, frankencduproxy, frankenpilot, frankenprint, frankenpush,
-frankenrouter, frankenstutter, frankentanker, frankenusb, frankenweather, psxutils,
+<addon> is one of: frankenboostproxy, frankencargo, frankencduproxy, frankenpilot, frankenprint,
+frankenpush, frankenrouter, frankenstutter, frankentanker, frankenusb, frankenweather, psxutils,
 start_scripts.
 
 psxutils is a shared version number for a group of small diagnostic
@@ -53,6 +53,9 @@ _ADDONS = {
     'frankenboostproxy': (
         _ROOT / 'frankenboostproxy.version',
         _ROOT / 'docs' / 'Changelog-frankenboostproxy.md'),
+    'frankencargo': (
+        _ROOT / 'frankencargo.version',
+        _ROOT / 'docs' / 'Changelog-frankencargo.md'),
     'frankencduproxy': (
         _ROOT / 'frankencduproxy.version',
         _ROOT / 'docs' / 'Changelog-frankencduproxy.md'),
@@ -113,6 +116,9 @@ _ADDON_PATHS = {
     'frankenboostproxy': (
         ['frankenboostproxy.py', 'frankenboostproxy.spec',
          'show_boost_gauges.py', 'show_boost_gauges.spec'], []),
+    'frankencargo': (
+        ['frankencargo.py', 'frankencargo.spec', 'frankencargo/', 'docs/frankencargo.md',
+         'docs/developers/frankencargo-sync.md'], []),
     'frankencduproxy': (['frankencduproxy.py', 'frankencduproxy.spec'], []),
     'frankenpilot': (
         ['frankenpilot.py', 'frankenpilot.spec', 'fp_cdu.py', 'fp_webui.py',

@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>{{ sim_name }} — frankencargo</title>
+  {% include "_head.html" %}
+  <link rel="stylesheet" href="{{ path_prefix }}/static/cargo.css?v={{ static_version('cargo.css') }}">
+  {% if config.monitor %}<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <meta name="apple-mobile-web-app-capable" content="yes">{% endif %}
+</head>
+<body class="cg-body{% if config.monitor %} cg-monitor{% endif %}">
+  {% if config.monitor %}
+  <div id="mon-top" class="mon-top">
+    <a href="{{ config.page }}" class="mon-back">&larr; Full page</a>
+    <b id="mon-title">{{ sim_name }}</b>
+    <span id="mon-phase" class="mon-phase"></span>
+    <span id="mon-eta" class="mon-eta"></span>
+    <span id="mon-clock" class="mon-clock"></span>
+  </div>
+  <div id="mon-strip" class="mon-strip"></div>
+  <div id="mon-toasts" class="mon-toasts"></div>
+  <div id="mon-modal" class="mon-modal" hidden><div class="mon-dialog"><h2>The ground crew asks</h2><div id="mon-dialog-body"></div></div></div>
+  {% endif %}
+  <header class="cg-top">
+    <div><a href="{{ path_prefix }}/trip">&larr; Trip</a> · <a href="{{ path_prefix }}/manual" target="_blank">Help</a> · <span id="cg-role" class="cg-hint">{{ role_text }}</span></div>
+    <h1>📦 <span id="cg-title">{{ sim_name }}</span> <span>{{ "stored 747-400F load plan" if config.mode == "template" else "747-400F load planning" }}</span></h1>
+    {% if config.mode != "template" %}<a class="cg-monlink" href="{{ config.page }}/monitor" title="A big floor plan for keeping an eye on loading or unloading, e.g. on an iPad in landscape">Monitor view</a>{% endif %}
+    <div id="cg-status" class="cg-pill"></div>
+  </header>
+  <div id="cg-msg" class="cg-msg" hidden></div>
+  <main class="cg-main">
+    <section class="cg-card cg-wide cg-plancard">
+      <!-- (Mats) above the floor plan only a thin status bar: brief status, warnings, the important controls -->
+      <div class="cg-sbar" id="cg-sbar">
+        <span id="cg-why" class="cg-why"></span>
+        <span id="cg-swarn" class="cg-swarn" hidden></span>
+        <span class="cg-sbtns">
+          <button id="b-finish">Finish plan</button>
+          <button id="b-go" class="cg-go" hidden>Clear ground crew to load</button>
+          <button id="b-reopen" hidden>Change plan</button>
+          <a id="b-lir" class="cg-btn" target="_blank" hidden>LIR</a>
+          <a id="b-sheet" class="cg-btn" target="_blank" hidden>Loadsheet</a>
+          <a id="b-unrep" class="cg-btn" target="_blank" hidden>Unloading report</a>
+          <button id="b-hold" hidden>Pause loading</button>
+          <button id="b-abort" class="cg-quiet" hidden>Abort loading</button>
+        </span>
+      </div>
+      <div class="cg-hint cg-planhint" id="cg-hint">Nose left · RH above LH · click a load, then a position, to put it there</div>
+      <div id="cg-plan" class="cg-plan"></div>
+    </section>
+
+    <section class="cg-card">
+      <h2>Result</h2>
+      <div id="cg-result"></div>
+      <div class="cg-actions">
+        <a id="b-log" class="cg-quiet cg-btn" hidden title="Everything about this loading as one file -- send it with a bug report">Download log</a>
+        <button id="b-new" class="cg-quiet" hidden>New flight</button>
+        <button id="b-copy" class="cg-quiet" hidden>Copy</button>
+        <button id="b-delflight" class="cg-quiet cg-delbtn" hidden>Delete flight</button>
+      </div>
+      <p id="cg-by" class="cg-by"></p>
+  <div class="cg-proto cg-proto-small"><b>frankencargo.</b> The simulated aircraft stands in for PSX; with PSX chosen, PSX's weights, CG and doors follow the loading (the active frankencargo writes them).</div>
+    </section>
+
+    <section class="cg-card cg-side">
+      <h2>Flight data</h2>
+      <div class="cg-fields">
+        <label id="l-sim" class="cg-simsel" title="Load the simulated aircraft or PSX: changed freely until loading starts, not while loading or with cargo aboard">Aircraft <select id="f-sim"></select></label>
+        <div id="f-simwarn" class="cg-warn cg-simwarn" hidden></div>
+        <div id="f-trip" class="cg-trip" hidden></div>
+        <label>Airline <select id="f-airline"></select></label>
+        <label title="The airline's internal flight number: it is suggested to use this in the Simfest Portal">Flight number <input id="f-flight" maxlength="10"></label>
+        <label title="Defaults to the airline's ICAO code plus the flight number; can be changed">Callsign <input id="f-callsign" maxlength="10"></label>
+        <label title="Supernumeraries: non-crew carried on the flight (FAA: &quot;authorized persons&quot;) -- repositioning pilots, mechanics, loadmasters, CONAIR staff, couriers, penguin handlers etc.; relief crew not included. 100 kg each in the ZFW, on the upper deck">SUPRNMRY <input id="f-sup" type="number" min="0" max="20" step="1" placeholder="0"></label>
+        <label>Route <input id="f-route" maxlength="40" placeholder="ESSA-KJFK" title="Departure and destination (a flight with several stops is a Trip)"></label>
+        <label title="Until loading starts"><span>Fuel remaining (<span class="wu">kg</span>)</span> <input id="f-rem" type="number" min="0" step="100"></label>
+        <label title="Until loading starts"><span>Planned fuel (<span class="wu">kg</span>)</span> <input id="f-plan" type="number" min="0" step="100"></label>
+      </div>
+      <h2>Aircraft</h2>
+      <div class="cg-fields">
+        <div class="cg-aircraft" id="f-aircraft" title="The Trip's aircraft: one for every leg; changed while nothing is loading or aboard">
+          <label>Tail number <input id="f-tail" maxlength="10"></label>
+          <label><span>Empty weight (<span class="wu">kg</span>)</span> <input id="f-dow" type="number" step="100"></label>
+          <label><span>MZFW (<span class="wu">kg</span>)</span> <input id="f-mzfw" type="number" step="100"></label>
+          <label><span>MTOW (<span class="wu">kg</span>)</span> <input id="f-mtow" type="number" step="100"></label>
+          <span id="f-acinfo" class="cg-hint"></span>
+        </div>
+        <label title="Show weights in kg or lb: as PSX is set (frankenpush tells), or this plan's own choice">Units <select id="f-units"><option value="">as PSX</option><option value="kg">kg</option><option value="lb">lb</option></select></label>
+        <label class="cg-check"><input id="f-tiedown" type="checkbox"> Nose wheel tiedown available</label>
+      </div>
+    </section>
+
+    <section class="cg-card cg-wide" id="cg-loadcard" hidden>
+      <div class="cg-bar">
+        <h2>Loading</h2>
+        <span class="cg-tools">
+          <label class="cg-speed">Speed <select id="l-speed"></select></label>
+          <label class="cg-speed" title="Teams lashing loads on the main deck while the next ULD comes in">Tie-down teams <select id="l-teams"></select></label>
+          <label class="cg-speed" title="The cargo handling team: how often handling goes wrong (stuck pallets, loader breakdowns, jammed locks, damage, inspection findings) and how quickly they work">Team <select id="l-crew">
+            <option value="rookie">CONAIR Trainee Loadmaster with ramp apprentices</option>
+            <option value="normal" selected>CONAIR Flight Loadmaster with ramp agents</option>
+            <option value="experienced">CONAIR Senior Loadmaster with the A-team</option></select></label>
+          <label class="cg-speed" title="How often the cargo itself causes trouble: delayed or missing ULDs, heavier than declared, customs holds, extra last-minute pallets">Cargo problems <select id="l-trouble">
+            <option value="few">rare</option><option value="normal" selected>normal</option><option value="many">frequent</option></select></label>
+          <label class="cg-speed" title="Going to make some food? The loadmaster answers every question himself with a reasonable choice (never an abort)"><input type="checkbox" id="l-auto"> Loadmaster decides</label>
+          <label class="cg-speed"><input type="checkbox" id="l-notify"> Notifications</label>
+          <button id="b-start" class="cg-go">Clear ground crew to load</button>
+          <button id="b-preloaded" class="cg-quiet" title="The cargo is already aboard (the flight moved here from another master sim, or you only fly the approach and landing): no loading, only the unloading at the destination">Already loaded: unload only</button>
+          <button id="b-tip" class="cg-quiet" hidden title="An unlocked pallet rolls aft and the aircraft sits on its tail -- also on a PSX aircraft (frankencargo simulates it; PSX never tips)">Simulate a tail tip</button>
+        </span>
+      </div>
+      <div id="cg-psx" class="cg-psx"></div>
+      <div id="cg-arrival" class="cg-arrival" hidden>
+        <b>Arrival:</b> <span id="a-text"></span>
+        <button id="b-unload" class="cg-quiet">Start unloading now</button>
+        <button id="b-nextleg" class="cg-go" hidden title="A new plan for the next leg: the through cargo stays aboard where it is, and you add the cargo loaded here">Plan the next leg (add cargo here)</button>
+      </div>
+      <div id="cg-decision" class="cg-decision" hidden></div>
+      <div id="cg-inspect" class="cg-inspect" hidden>
+        <b>Cargo inspection</b> <span id="i-status"></span>
+        <button id="b-inspect">Crew: inspect the cargo</button>
+        <ul id="i-findings"></ul>
+        <button id="b-fixall" class="cg-quiet" hidden>Ask the ground crew to fix them all</button>
+      </div>
+      <div class="cg-live">
+        <div>
+          <div id="cg-progress" class="cg-progress"><div></div></div>
+          <div id="cg-doors" class="cg-doors"></div>
+          <div id="cg-weights" class="cg-result-line"></div>
+          <div class="cg-offload">
+            <select id="o-sel" multiple size="5"></select>
+            <button id="b-offload">Offload selected</button>
+            <p class="cg-hint">What stands between a load and its door comes off first and goes back in afterwards.</p>
+          </div>
+        </div>
+        <ol id="cg-log" class="cg-log" reversed></ol>
+      </div>
+    </section>
+
+    <details class="cg-card cg-wide cg-printer" id="cg-printer" hidden>
+      <summary><b>Aircraft printer</b> <span id="pr-sum" class="cg-hint"></span></summary>
+      <p class="cg-hint" id="pr-who"></p>
+      <div id="pr-list"></div>
+    </details>
+
+    <section class="cg-card cg-wide" id="cg-vcard" hidden>
+      <div class="cg-bar"><h2>Simulated aircraft</h2>
+        <span class="cg-hint">Standing in for PSX and frankenpush: power it up, watch the doors and the CG</span></div>
+      <div class="cg-vgrid">
+        <div>
+          <h3>Electrics</h3>
+          <div id="v-power" class="cg-vpower"></div>
+          <div class="cg-tools">
+            <button id="v-ext">Plug in ground power</button><button id="v-apu">APU start</button>
+          </div>
+          <h3>Doors</h3>
+          <div id="v-doors" class="cg-vdoors"></div>
+          <h3>Flight</h3>
+          <div id="v-flight" class="cg-vpower"></div>
+          <div class="cg-tools">
+            <input id="v-arrfuel" type="number" min="0" max="200000" step="1000" placeholder="fuel at arrival kg">
+            <button id="v-fly">Fly to destination</button>
+          </div>
+          <div class="cg-tools" style="margin-top:6px">
+            <button id="v-brake" class="cg-quiet">Parking brake</button><button id="v-engines" class="cg-quiet">Engines</button>
+            <button id="v-beacon" class="cg-quiet">Beacon</button>
+          </div>
+        </div>
+        <div>
+          <h3>Weight and balance</h3>
+          <div id="v-wb"></div>
+          <div id="v-gauge"></div>
+          <h3>Weights set like BACARS</h3>
+          <div class="cg-tools"><input id="v-zfw" type="number" min="166500" max="306000" step="100" placeholder="ZFW kg">
+            <input id="v-zfwcg" type="number" min="0" max="45" step="0.1" placeholder="ZFW CG % MAC">
+            <button id="v-setzfw">Set ZFW and CG</button></div>
+          <p class="cg-hint">As if the flight had been set up elsewhere: then try "Made up to match the aircraft's ZFW and CG".</p>
+          <h3>Fuel truck</h3>
+          <div class="cg-tools"><input id="v-fuel" type="number" min="0" max="200000" step="1000" placeholder="kg">
+            <button id="v-refuel">Fuel to</button><button id="v-planned">Fuel to planned</button>
+            <button id="v-stop" class="cg-quiet">Stop</button></div>
+          <h3>Mishaps</h3>
+          <div class="cg-tools"><button id="v-aftcg" class="cg-quiet">Simulate aft-CG event</button></div>
+          <p class="cg-hint">An unlocked pallet rolls aft: the aircraft sits on its tail.</p>
+        </div>
+        <div>
+          <h3>Printer</h3>
+          <div id="v-printer" class="cg-printer"></div>
+          <h3>Aircraft log</h3>
+          <ol id="v-log" class="cg-log" reversed></ol>
+        </div>
+      </div>
+    </section>
+
+    <section class="cg-card cg-wide">
+      <div class="cg-bar">
+        <h2>Loads</h2>
+        <span class="cg-tools">
+          <select id="p-name"></select><button id="b-preset">Load preset</button>
+          <button id="b-add">Add load</button>
+          <select id="p-special" title="CONAIR's own special cargo"></select><button id="b-special">Add CONAIR special</button>
+          <button id="b-fwdcg" class="cg-quiet" title="Rearrange the loads for a ZFW CG as far forward as still checks out (each load pinned where it ends up)">Very forward CG</button><button id="b-aftcg" class="cg-quiet" title="Rearrange the loads for a ZFW CG as far aft as still checks out (each load pinned where it ends up)">Very aft CG</button><button id="b-undo" class="cg-quiet" title="Ctrl+Z">Undo</button>
+          <button id="b-clear" class="cg-quiet">Remove all</button>
+        </span>
+      </div>
+      <table class="cg-loads">
+        <thead><tr><th>ID</th><th>ULD</th><th>Description</th><th>Code</th><th title="The stop it comes off at">Off at</th><th class="wu">kg</th><th>L in</th><th>W in</th>
+          <th>H in</th><th>DG</th><th>Position</th><th>Placed</th><th></th></tr></thead>
+        <tbody id="cg-rows"></tbody>
+      </table>
+    </section>
+
+    <section class="cg-card cg-wide">
+      <h2>Load order and CG</h2>
+      <div id="cg-chart"></div>
+      <table class="cg-order">
+        <thead><tr><th>#</th><th>Load</th><th>Position</th><th>Door</th><th>ZFW kg</th><th>ZFW %MAC</th>
+          <th>%MAC fuel rem.</th><th>%MAC planned fuel</th><th>Nose gear kg (min)</th></tr></thead>
+        <tbody id="cg-order"></tbody>
+      </table>
+      <p class="cg-note">Flight simulation only -- typical 747-400F figures, not approved for real weight and balance.</p>
+    </section>
+
+    <section class="cg-card cg-wide">
+      <h2>Changes</h2>
+      <table class="cg-order"><tbody id="cg-changes"></tbody></table>
+    </section>
+  </main>
+  <div id="cg-tipover" class="cg-tipover" hidden>
+    <div class="cg-tipbox">
+      <div class="cg-tipbig">GAME OVER</div>
+      <h2>The aircraft has sat down on its tail.</h2>
+      <p>The Head of Load Control has invited you to tea.<br><b>There will be no biscuits.</b></p>
+      <p>The flight is cancelled.</p>
+      <p class="cg-tipwhy" id="cg-tipwhy"></p>
+      <button id="b-strut">Right the aircraft, repair the damage and fit a tail support strut</button>
+      <p class="cg-tipnote">The strut keeps it off its tail for the rest of this loading. The loading then carries on.</p>
+    </div>
+  </div>
+  <div id="cg-uld" class="cg-uldpop" hidden><div class="cg-uldbox" role="dialog" aria-modal="true">
+    <button type="button" class="cg-uldx" id="cg-uldx" title="Close (Esc)">&times;</button>
+    <div id="cg-uldbody"></div>
+  </div></div>
+  <script id="cg-config" type="application/json">{{ config|tojson }}</script>
+  <script src="{{ path_prefix }}/static/cargo.js?v={{ static_version('cargo.js') }}"></script>
+  </body>
+</html>

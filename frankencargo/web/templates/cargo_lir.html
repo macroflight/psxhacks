@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>LIR {{ plan.flight or sim_name }} — PSCC Flight Centre</title>
+  <style>
+    body { font-family: system-ui, sans-serif; color: #14202c; margin: 18px auto; max-width: 1180px; font-size: 13px; }
+    .bar { background: #14283d; color: #fff; padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; }
+    .bar h1 { margin: 0; font-size: 22px; letter-spacing: .03em; }
+    .bar.small { padding: 6px 12px; margin-top: 14px; font-weight: 700; font-size: 13px; letter-spacing: .04em; }
+    .info { display: grid; grid-template-columns: repeat(7, 1fr); border: 1px solid #c9d2db; border-top: 0; }
+    .info div { padding: 8px 10px; border-right: 1px solid #c9d2db; }
+    .info div:last-child { border-right: 0; }
+    .info small { display: block; color: #5a6b7c; font-size: 11px; text-transform: uppercase; }
+    .info b { font-size: 16px; }
+    .info .notoc { background: #fde3e1; color: #9b1c13; }
+    .deck { border: 1px solid #c9d2db; border-top: 0; padding: 10px; overflow-x: auto; }
+    .rows { display: flex; gap: 3px; }
+    .col { display: flex; flex-direction: column; gap: 3px; }
+    .cell { width: 62px; min-height: 58px; border: 1px solid #9aa8b6; padding: 3px 4px; box-sizing: border-box;
+            display: flex; flex-direction: column; justify-content: space-between; background: #f6f8fa; font-size: 11px; }
+    .cell.tall { min-height: 119px; }
+    .cell.lower { min-height: 58px; width: 74px; }
+    .cell.half { min-height: 27px; }
+    .cell .n { font-weight: 700; color: #42536a; }
+    .cell .kg { text-align: right; font-family: ui-monospace, monospace; }
+    .cell.full { background: #fff; }
+    .cell.RMD, .cell.DG { background: #fbe3e0; border-color: #c76a60; }
+    .cell.HEA, .cell.MACH { background: #e3ebf8; }
+    .cell.TEXT { background: #fbf0d8; }
+    .cell.PER { background: #e3f3e3; }
+    .legend { color: #5a6b7c; font-size: 11px; margin-top: 6px; }
+    .grid2 { display: grid; grid-template-columns: 1.3fr 1fr 1.1fr; gap: 14px; }
+    table { width: 100%; border-collapse: collapse; }
+    th { text-align: left; font-size: 11px; color: #5a6b7c; border-bottom: 1px solid #9aa8b6; padding: 3px 4px; }
+    td { padding: 3px 4px; border-bottom: 1px solid #e3e8ed; }
+    td.r, th.r { text-align: right; font-family: ui-monospace, monospace; }
+    tr.tot td { font-weight: 700; background: #eef2f6; }
+    .box { border: 1px solid #c9d2db; border-top: 0; padding: 8px 10px; }
+    .dg { background: #fde3e1; border: 1px solid #c76a60; padding: 8px; margin-bottom: 8px; }
+    .restrict { background: #fff4d6; border-left: 4px solid #d29b00; padding: 6px 8px; margin: 8px 0; }
+    .sign { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; padding: 18px 12px; }
+    .sign div { border-bottom: 1px solid #9aa8b6; padding-bottom: 18px; font-weight: 700; }
+    .foot { display: flex; justify-content: space-between; color: #5a6b7c; font-size: 11px; margin-top: 10px; border-top: 1px solid #c9d2db; padding-top: 6px; }
+    .noprint { margin-bottom: 10px; }
+    @media print { .noprint { display: none; } body { margin: 0; max-width: none; } }
+  </style>
+</head>
+<body>
+  <div class="noprint">Print it with your browser (Ctrl/Cmd+P).</div>
+  <div class="bar"><h1>LOADMASTER / LOADING INSTRUCTION &amp; REPORT</h1><span>LIR / DEPARTURE COPY</span></div>
+  <div class="info">
+    <div><small>Flight</small><b>{{ plan.flight or "—" }}</b></div>
+    <div><small>Route</small><b>{{ plan.route or "—" }}</b></div>
+    <div><small>Aircraft / reg</small><b>B744F{% if tail %} / {{ tail }}{% endif %}</b></div>
+    <div><small>Date</small><b>{{ row.updated_at[:10] }}</b></div>
+    <div><small>Payload</small><b>{{ "{:,}".format(w(res.final.payload_kg if res.final else 0)) }} {{ unit }}</b></div>
+    <div><small>ZFW / %MAC</small><b>{{ "{:,}".format(w(res.final.zfw_kg)) if res.final else "—" }}{% if res.final %} / {{ res.final.zfw_pct }}{% endif %}</b></div>
+    <div class="{{ 'notoc' if dg }}"><small>NOTOC</small><b>{{ "YES" if dg else "NO" }}</b></div>
+  </div>
+
+  {% macro cell(pos, cls="") -%}
+    {%- set a = at.get(pos) -%}
+    <div class="cell {{ cls }}{% if a %} full {{ a.load.code }}{% endif %}">
+      <span class="n">{% if a and a.label != pos %}{{ a.label if a.first else pos }}{% else %}{{ pos }}{% endif %}</span>
+      {% if a %}<span>{{ a.load.code }}{% if a.first %} · {{ a.load.id }}{% endif %}</span>
+      <span class="kg">{{ "{:,}".format(w(a.kg)) }}{% if multi %} · {{ dest_of[a.load.id] }}{% endif %}</span>{% endif %}
+    </div>
+  {%- endmacro %}
+
+  <div class="bar small">MAIN DECK / 30 POSITIONS <span>PLAN VIEW · NOSE LEFT · RH ABOVE LH · {{ unit|upper }} INCLUDING ULD TARE</span></div>
+  <div class="deck"><div class="rows">
+    {% for r in decks.main.rows %}
+      <div class="col">
+      {% if r.single %}{{ cell(r.positions.C, "tall") }}
+      {% else %}{{ cell(r.positions.R) }}{{ cell(r.positions.L) }}{% endif %}
+      </div>
+    {% endfor %}
+  </div>
+  <div class="legend">Nose door at A1 · main deck cargo door LH at row {{ decks.main.rows[decks.main.door_row].name }} · max height 96 in forward of E, 118 in aft (113 in at the side door)</div>
+  </div>
+
+  <div class="bar small">LOWER DECK / FORWARD HOLD, AFT HOLD &amp; BULK</div>
+  <div class="deck"><div class="rows">
+    {% for hold in ("FWD", "AFT", "BULK") %}
+      {% for r in decks[hold].rows %}
+        <div class="col">
+        {% if r.ake %}{{ cell(r.positions.R, "lower half") }}{{ cell(r.positions.L, "lower half") }}
+        {% else %}{{ cell(r.positions.C, "lower") }}{% endif %}
+        </div>
+      {% endfor %}
+      {% if not loop.last %}<div class="col" style="width:22px"></div>{% endif %}
+    {% endfor %}
+  </div></div>
+
+  <div class="grid2">
+    <div>
+      <div class="bar small">LOAD REGISTER / {{ plan.loads|length }} ITEMS · LOADING ORDER</div>
+      <div class="box"><table>
+        <tr><th>#</th><th>Pos</th><th>ID</th><th>ULD</th>{% if multi %}<th>Off at</th>{% endif %}<th>Contents</th><th>Door</th><th class="r">{{ unit }}</th></tr>
+        {% for i in res.order %}{% set ld = by[i] %}
+        <tr><td>{{ loop.index }}</td><td>{{ res.placed[i].positions|join("+") }}</td><td>{{ ld.id }}</td><td>{{ ld.uld }}</td>{% if multi %}<td>{{ dest_of[i] }}</td>{% endif %}
+            <td>{{ ld.desc }}{% if ld.dg %} ⚠ {{ ld.dg }}{% endif %}</td><td>{{ (doors[i] or "")|upper }}</td>
+            <td class="r">{{ "{:,}".format(w(ld.kg)) }}</td></tr>
+        {% endfor %}
+      </table></div>
+    </div>
+    <div>
+      <div class="bar small">LOAD SUMMARY / {{ unit|upper }}</div>
+      <div class="box"><table>
+        <tr><td>Main deck</td><td class="r">{{ "{:,}".format(w(totals.main)) }}</td></tr>
+        <tr><td>Lower forward hold</td><td class="r">{{ "{:,}".format(w(totals.FWD)) }}</td></tr>
+        <tr><td>Lower aft hold</td><td class="r">{{ "{:,}".format(w(totals.AFT)) }}</td></tr>
+        <tr><td>Bulk</td><td class="r">{{ "{:,}".format(w(totals.BULK)) }}</td></tr>
+        <tr class="tot"><td>TOTAL PAYLOAD</td><td class="r">{{ "{:,}".format(w(res.final.payload_kg if res.final else 0)) }}</td></tr>
+        {% if res.final %}
+        <tr><td>ZFW (max {{ "{:,}".format(w(mzfw)) }})</td><td class="r">{{ "{:,}".format(w(res.final.zfw_kg)) }}</td></tr>
+        <tr><td>ZFW CG %MAC (limits {{ res.final.zfw_limits[0] }}–{{ res.final.zfw_limits[1] }})</td><td class="r">{{ res.final.zfw_pct }}</td></tr>
+        <tr><td>Planned fuel / TOW CG %MAC</td><td class="r">{{ "{:,}".format(w(plan.fuel_planned)) }} / {{ res.final.tow_pct }}</td></tr>
+        {% endif %}
+      </table>
+      <table style="margin-top:8px">
+        <tr><th>Commodity</th><th class="r">{{ unit }}</th></tr>
+        {% for code, kg in commodities %}<tr><td>{{ code }}</td><td class="r">{{ "{:,}".format(w(kg)) }}</td></tr>{% endfor %}
+      </table></div>
+    </div>
+    <div>
+      <div class="bar small">DANGEROUS GOODS &amp; SPECIAL HANDLING</div>
+      <div class="box">
+        {% for g in dg %}<div class="dg"><b>{{ g.dg }} / NOTOC</b><br>{{ g.loads|length }} × {{ g.loads[0].desc }}{% if g.loads|length > 1 and g.loads|map(attribute="desc")|unique|list|length > 1 %} and others{% endif %} · {{ "{:,}".format(w(g.kg)) }} {{ unit }}<br>
+          at {% for ld in g.loads %}{{ res.placed[ld.id].positions|join("+") if ld.id in res.placed else "—" }}{% if not loop.last %}, {% endif %}{% endfor %}</div>{% endfor %}
+        {% if not dg %}<p>No dangerous goods.</p>{% endif %}
+        {% for what, lds in special %}<p><b>{{ what }}</b><br>{{ lds|map(attribute="id")|join(", ") }}</p>{% endfor %}
+        {% if priority %}<p><b>LAST ON, FIRST OFF</b> (perishables, mail, live animals, valuables): by the doors, loaded last, offload first:<br>
+          {% for ld, pos in priority %}{{ ld.id }} {{ ld.code }} at {{ pos|join("+") }}{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+        <p><b>TEMPERATURES</b><br>{% for c, x in climate.compartments.items() %}{{ c }}: <b>{{ x.temp }}</b>{% if x.why %} ({{ x.why|join("; ") }}){% endif %}{% if x.conflict %} <span style="color:#b3261e">CONFLICT</span>{% endif %}<br>{% endfor %}
+          AFT CARGO HEAT: <b>{{ climate.aft_cargo_heat }}</b></p>
+        {% if multi %}<p><b>MULTI-STOP</b> {{ plan.route }}<br>{% for x in res.stops or [] %}AT {{ x.stop }}: {{ x.off|length }} ULD OFF ({{ "{:,}".format(w(x.kg)) }} {{ unit|upper }}), {{ x.through|length }} STAY ABOARD{% if x.through %} (ZFW {{ "{:,}".format(w(x.zfw_kg)) }}, CG {{ x.zfw_pct }} %MAC){% endif %}{% if x.rehandle %} · <span style="color:#b3261e">REHANDLING {{ x.rehandle|join(" ") }}</span>{% endif %}<br>{% endfor %}
+          AT {{ stops[-1] }}: THE REST</p>{% endif %}
+        {% if plan.tiedown %}<p><b>Nose wheel tiedown</b> to be fitted before loading.</p>{% endif %}
+      </div>
+    </div>
+  </div>
+
+  {% if report and loading_st and loading_st.phase == "done" %}
+  <div class="bar small">LOADING REPORT / AS LOADED</div>
+  <div class="box">
+    <p><b>Loading complete, all doors closed:</b> {{ done_at or "—" }} · {{ report.aboard|length }} ULD aboard</p>
+    {% if report.deviations %}<p><b>Deviations from this instruction:</b></p>
+    <ul>{% for d in report.deviations %}<li>{{ d }}</li>{% endfor %}</ul>
+    {% else %}<p><b>Deviations:</b> none -- loaded as instructed.</p>{% endif %}
+    {% if report.inspected %}<p><b>Crew cargo inspection:</b>
+      {% if report.findings %}{% for f in report.findings %}{{ f.id }} at {{ f.pos }}: {{ f.text|lower }} ({{ "fixed" if f.state == "fixed" else "OPEN" }}){% if not loop.last %}; {% endif %}{% endfor %}
+      {% else %}satisfactory.{% endif %}</p>{% endif %}
+    {% if report.strut %}<p><b>Tail support strut fitted</b> during loading (the aircraft sat on its tail).</p>{% endif %}
+    <p>Loading supervisor: signed back to load control -- the final loadsheet is issued from this report.</p>
+  </div>
+  {% endif %}
+
+  <div class="bar small">DEPARTURE HANDOVER</div>
+  <div class="sign"><div>Loadmaster</div><div>Crew receipt</div><div>Time UTC</div><div>Loading deviations / LMC</div></div>
+  <div class="foot"><span>PSCC Flight Centre · {{ sim_name }} · plan {{ row.id }}</span>
+    <span>FLIGHT SIMULATION ONLY / TYPICAL 747-400F LAYOUT / NOT APPROVED FOR W&amp;B</span></div>
+</body>
+</html>

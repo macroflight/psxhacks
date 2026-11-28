@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Loadsheet {{ plan.flight or sim_name }} — PSCC Flight Centre</title>
+  <style>
+    body { font-family: system-ui, sans-serif; color: #14202c; margin: 18px auto; max-width: 820px; font-size: 14px; }
+    .sheet { border: 2px solid #14283d; padding: 18px 22px; font-family: ui-monospace, Menlo, Consolas, monospace;
+             font-size: 13px; line-height: 1.5; white-space: pre; background: #fff; }
+    .head { display: flex; justify-content: space-between; align-items: baseline; background: #14283d; color: #fff;
+            padding: 8px 12px; font-weight: 700; letter-spacing: .05em; }
+    .notissued { background: #fff4d6; border-left: 4px solid #d29b00; padding: 10px 14px; margin: 12px 0; }
+    .accepted { background: #e8f3e8; border-left: 4px solid #2e7d32; padding: 10px 14px; margin: 12px 0; }
+    .warn { color: #b3261e; font-weight: 700; }
+    button { font: inherit; padding: 9px 16px; background: #2e7d32; color: #fff; border: 0; border-radius: 3px; cursor: pointer; }
+    .noprint { margin-bottom: 10px; }
+    .foot { color: #5a6b7c; font-size: 11px; margin-top: 8px; }
+    @media print { .noprint { display: none; } body { margin: 0; } }
+  </style>
+</head>
+<body>
+  <div class="noprint">Print it with your browser (Ctrl/Cmd+P).</div>
+  <div class="head"><span>LOADSHEET -- FINAL</span><span>{{ sim_name }} · EDITION {{ (sheet or {}).edition or 1 }}</span></div>
+  {% if not issued %}
+  <div class="notissued"><b>Not issued yet.</b> The final loadsheet is issued once loading is complete (all doors closed),
+    every finding of the crew's cargo inspection has been fixed and the fuelling is complete.{% if st and st.sheet_wait %}
+    <b>Held until the fuelling is complete</b>{% if st.fuel and st.fuel.kg is not none %} ({{ "{:,}".format(w(st.fuel.kg)) }} {{ unit }} on board,
+    {{ st.fuel.state }}){% endif %}.{% endif %}{% if st and st.inspection and st.inspection.findings %}
+    Open findings:{% for f in st.inspection.findings if f.state != "fixed" %} {{ f.id }} at {{ f.pos }} ({{ f.text|lower }}){% if not loop.last %};{% endif %}{% endfor %}.{% endif %}</div>
+  {% endif %}
+  {% if rep %}
+<div class="sheet">LOADSHEET           CHECKED: FLIGHT CENTRE        EDNO {{ "%02d"|format((sheet or {}).edition or 1) }}
+FLIGHT  {{ "%-10s"|format(plan.flight or "-") }}  {{ "%-12s"|format(plan.route or "") }}  B744F {{ tail }}
+DATE    {{ done_at or "-" }}
+
+                          WEIGHT ({{ unit|upper }})        MAX       ACTUAL %MAC
+DRY OPERATING WEIGHT      {{ "{:>9,}".format(w(dow)) }}                  {{ dow_pct }}
+TOTAL TRAFFIC LOAD        {{ "{:>9,}".format(w(payload)) }}   ({{ uld_count }} ULD{% if suprnmry %}, SUPRNMRY {{ suprnmry }} = {{ "{:,}".format(w(suprnmry_kg)) }} {{ unit|upper }}{% endif %})
+ZERO FUEL WEIGHT          {{ "{:>9,}".format(w(zfw)) }}  {{ "{:>9,}".format(w(mzfw)) }}       {{ zfw_pct }}  (LIMITS {{ zfw_lim[0] }}-{{ zfw_lim[1] }})
+TAKE OFF FUEL             {{ "{:>9,}".format(w(fuel)) }}{% if st.sheet_fuel is defined %}   (ON BOARD){% endif %}
+TAKE OFF WEIGHT           {{ "{:>9,}".format(w(tow)) }}  {{ "{:>9,}".format(w(mtow)) }}       {{ tow_pct }}  (LIMITS {{ tow_lim[0] }}-{{ tow_lim[1] }})
+STAB TRIM TO              {{ stab }} UNITS (AS PSX'S FMC) -- CHECK TAKEOFF REF
+{% for c in cautions %}<span class="warn">CAUTION: {{ c }}{% if c.startswith("TOW") %} (ESTIMATED LIMITS){% endif %}</span>
+{% endfor %}{% if tow_over or tow_env %}<span class="warn">CHECK WITH THE FLIGHT PLAN: {{ tow_env or "TAKE OFF WEIGHT OVER MAXIMUM" }}</span>
+{% endif %}
+LOAD IN COMPARTMENTS
+  MAIN DECK  {{ "{:>9,}".format(w(decks.main)) }}    FWD HOLD  {{ "{:>8,}".format(w(decks.FWD)) }}
+  AFT HOLD   {{ "{:>9,}".format(w(decks.AFT)) }}    BULK      {{ "{:>8,}".format(w(decks.BULK)) }}
+
+{% if by_dest %}LOAD BY DESTINATION
+{% for stop, kg, n in by_dest %}  {{ "%-4s"|format(stop) }}       {{ "{:>9,}".format(w(kg)) }}   ({{ n }} ULD)
+{% endfor %}
+{% endif %}LAST MINUTE CHANGES{% if not lmc %}   NIL{% endif %}
+{% for x in lmc %}  {{ "%-8s"|format(x.id) }} {{ "%+8d"|format(w(x.kg)) }} {{ unit|upper }}  {{ x.why }}
+{% endfor %}
+NOTOC{% if not dg %}                 NIL{% endif %}
+{% for k, v in dg.items() %}  {{ k }}  {{ v|length }} PCS  {{ v|join(" ") }}
+{% endfor %}
+SI{% if not (first_off or plan.tiedown or nose_jack or rep.strut or rep.inspected) %}                    NIL{% endif %}
+{% if first_off %}  OFFLOAD FIRST: {{ first_off|join(" ") }}
+{% endif %}{% if plan.tiedown %}  REMOVE NOSE WHEEL TIEDOWN BEFORE PUSHBACK
+{% endif %}{% if nose_jack %}  REMOVE NOSE GEAR JACK BEFORE PUSHBACK
+{% endif %}{% if rep.strut %}  REMOVE TAIL SUPPORT STRUT BEFORE PUSHBACK
+{% endif %}{% if rep.inspected %}  CARGO INSPECTED BY THE CREW{% if rep.findings %}: {{ rep.findings|length }} FINDING(S) FIXED{% endif %}
+{% endif %}
+PREPARED BY  FLIGHT CENTRE LOAD CONTROL
+CAPTAIN      {% if sheet.accepted_by %}{{ sheet.accepted_by|upper }} -- ACCEPTED {{ accepted_at }}{% else %}..............................{% endif %}</div>
+  {% endif %}
+  {% if sheet and sheet.accepted_by %}
+  <div class="accepted noprint">Accepted by <b>{{ sheet.accepted_by }}</b> at {{ accepted_at }}.</div>
+  {% elif may_accept %}
+  <form method="post" action="{{ accept_path }}" class="noprint" style="margin-top:14px">
+    <button type="submit">Accept loadsheet (captain)</button>
+    <span class="foot"> -- you've checked it against the fuel on board, the flight plan and the NOTOC.</span>
+  </form>
+  {% endif %}
+  <p class="foot">PSCC Flight Centre · plan {{ row.id }} · FLIGHT SIMULATION ONLY -- NOT APPROVED FOR REAL WEIGHT AND BALANCE</p>
+</body>
+</html>

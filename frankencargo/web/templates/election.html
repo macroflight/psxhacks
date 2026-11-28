@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>frankencargo: election in progress</title>
+  {% include "_head.html" %}
+  <style>
+    body { font-family: system-ui, sans-serif; display: flex; align-items: center; justify-content: center; min-height: 90vh; }
+    .el-box { max-width: 520px; text-align: center; padding: 24px; }
+  </style>
+</head>
+<body>
+  <div class="el-box">
+    <h1>📦 frankencargo</h1>
+    <p><b>Election in progress.</b> This frankencargo ({{ name }}) is finding out whether another one on the network is
+      already running the cargo. That's done within 60 seconds; this page then opens the Trip by itself.</p>
+    <p id="el-role" class="cg-hint">Role: {{ role }}</p>
+  </div>
+  <script>
+    setInterval(function () {
+      fetch("/role.json").then(function (r) { return r.json(); }).then(function (j) {
+        document.getElementById("el-role").textContent = "Role: " + j.role;
+        if (j.role !== "unknown") location.href = "/";
+      }).catch(function () {});
+    }, 2000);
+  </script>
+</body>
+</html>

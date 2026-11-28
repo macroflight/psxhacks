@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Cargo technical data -- PSCC Flight Centre</title>
+  {% include "_head.html" %}
+  <style>
+    .ct h2 { margin-top: 1.6em; }
+    .ct table { border-collapse: collapse; margin: 6px 0 10px; }
+    .ct td, .ct th { padding: 3px 10px 3px 0; text-align: left; vertical-align: top; border-bottom: 1px solid #e3e8ee; }
+    .ct td.r, .ct th.r { text-align: right; }
+    .ct .est { background: #fff4d6; padding: 0 4px; border-radius: 3px; font-size: 12px; }
+    .ct .src { background: #e3f0e3; padding: 0 4px; border-radius: 3px; font-size: 12px; }
+    .ct .warn { background: #fde3e1; border-left: 4px solid #b3261e; padding: 8px 12px; }
+    .ct .note { background: #f1f6fb; border-left: 4px solid #2d4660; padding: 8px 12px; }
+    .ct small { color: #5a6b7c; }
+  </style>
+</head>
+<body>
+  <div class="pscc-page ct">
+    <p><a href="{{ path_prefix }}/trip">&larr; Trip</a> · <a href="{{ path_prefix }}/manual">Manual</a></p>
+    <h1>Cargo technical data: limits and assumptions</h1>
+    <p class="note">Every figure Flight Centre's 747-400F cargo planner uses, where it comes from, and what's an estimate --
+      for review by a real loadmaster. The figures on this page are read from the running code and data, so they are what's
+      in use. <b>Flight simulation only, not approved for real weight and balance.</b>
+      <span class="src">SOURCE</span> = from a published document, <span class="est">ESTIMATE</span> = our own figure.</p>
+
+    <h2 id="sources">Sources</h2>
+    <ol>
+      <li id="s1">Boeing 747-400F Weight and Balance Control and Loading Manual (D043U542) excerpts, in NTSB dockets
+        DCA13MA081 / DCA13MA120 (National Airlines 102, Bagram 2013) --
+        <a href="https://data.ntsb.gov/Docket/Document/docBLOB?FileExtension=.PDF&FileName=Structures+Report+-+Attachment+3-Master.PDF&ID=40422274">Structures report, attachment 3</a>.</li>
+      <li id="s2">Boeing 747-400 Airplane Characteristics for Airport Planning (ACAP, D6-58326-1 Rev F).</li>
+      <li id="s3">Boeing StartupBoeing 747-400F freighter sheet --
+        <a href="https://www.boeing.com/content/dam/boeing/v2/company/startupboeing/freighters/747-400f.pdf">747-400f.pdf</a>
+        (and the <a href="https://www.boeing.com/content/dam/boeing/v2/company/startupboeing/freighters/747-8F-freighter.pdf">747-8F sheet</a>).</li>
+      <li id="s4">NTSB report AAR-15/01 (National Airlines 102) -- <a href="https://www.faa.gov/sites/faa.gov/files/2022-11/AAR1501.pdf">AAR1501.pdf</a>.</li>
+      <li id="s5">Atlas Air 747-400F one-sheet -- <a href="https://www.atlasair.com/wp-content/uploads/2018/01/747-400F-One-Sheet_012418.pdf">747-400F-One-Sheet</a>.</li>
+      <li id="s6">Measured in PSX by psxhacks (2026-11-24: fuel tank arms, one tank at a time; 2026-11-27: tank
+        capacities and PSX's CG shift per tank group, at several fills, CGs and weights, checked with real fuel loads; the FMC's take-off trim by weight and CG).</li>
+    </ol>
+
+    <h2 id="weights">Weights and reference</h2>
+    <table>
+      <tr><th>Item</th><th class="r">Value</th><th>Source</th></tr>
+      <tr><td>Dry operating weight (standard; a plan may set its own)</td><td class="r">{{ "{:,}".format(ac.dow_kg) }} kg</td><td><span class="est">ESTIMATE</span> typical 747-400F OEW</td></tr>
+      <tr><td>Empty CG (balance arm)</td><td class="r">B.A. {{ ac.dow_arm }} in ({{ "%.1f"|format(ac.pct_mac(ac.dow_arm)) }} % MAC)</td><td><span class="est">ESTIMATE</span></td></tr>
+      <tr><td>Maximum zero fuel weight</td><td class="r">{{ "{:,}".format(ac.mzfw) }} kg (610,000 lb)</td><td><span class="src">SOURCE</span> <a href="#s2">2</a></td></tr>
+      <tr><td>Maximum take-off weight (shown, not enforced)</td><td class="r">{{ "{:,}".format(ac.mtow) }} kg</td><td><span class="src">SOURCE</span> <a href="#s2">2</a></td></tr>
+      <tr><td>Maximum taxi weight</td><td class="r">{{ "{:,}".format(ac.mtw) }} kg</td><td><span class="src">SOURCE</span> <a href="#s2">2</a></td></tr>
+      <tr><td>MAC / LEMAC</td><td class="r">{{ ac.mac }} in / B.A. {{ ac.lemac }} in</td><td>MAC <span class="src">SOURCE</span> <a href="#s1">1</a>; LEMAC <span class="est">ESTIMATE</span> (derived: main gear centroid ~44.5 % MAC)</td></tr>
+      <tr><td>Nose gear / main gear arm</td><td class="r">B.A. {{ ac.nose_arm }} / {{ ac.main_arm }} in</td><td><span class="src">SOURCE</span> <a href="#s2">2</a> (geometry), rounded</td></tr>
+      <tr><td>Supernumerary (SUPRNMRY)</td><td class="r">{{ sup_kg }} kg each at B.A. {{ sup_arm }}</td><td><span class="est">ESTIMATE</span> (upper deck behind the flight deck)</td></tr>
+    </table>
+
+    <h2 id="envelope">CG limits</h2>
+    <table>
+      <tr><th>Limit</th><th>Weight → % MAC (interpolated)</th><th>Source</th></tr>
+      {% for kind in ("zfw", "tow") %}{% for side in ("fwd", "aft") %}
+      <tr><td>{{ kind|upper }} {{ "forward" if side == "fwd" else "aft" }}</td>
+        <td>{% for w, p in ac.envelope[kind][side] %}{{ "{:,}".format(w) }} kg → {{ p }} %{% if not loop.last %} · {% endif %}{% endfor %}</td>
+        <td><span class="est">ESTIMATE</span> (typical 747-400F; only the ZFW limits are enforced -- take-off is the flight planner's)</td></tr>
+      {% endfor %}{% endfor %}
+    </table>
+
+    <h2 id="ground">On the ground (loading safety)</h2>
+    <table>
+      <tr><th>Check, at every step of loading and unloading, with any fuel between remaining and planned</th><th class="r">Value</th><th>Source</th></tr>
+      <tr><td>Nose gear must carry at least (else: tail tip risk)</td><td class="r">{{ "%.0f"|format(ac.min_nose_share * 100) }} % of the weight</td><td><span class="est">ESTIMATE</span></td></tr>
+      <tr><td>... or with a nose wheel tiedown, the tiedown holds down up to</td><td class="r">{{ "{:,}".format(ac.tiedown_max) }} kg</td><td><span class="est">ESTIMATE</span></td></tr>
+      <tr><td>Maximum static nose gear load</td><td class="r">{{ "{:,}".format(ac.max_nose_kg) }} kg (80,100 lb)</td><td><span class="src">SOURCE</span> <a href="#s2">2</a> Table 7.3 (at 873,000 lb MTW)</td></tr>
+      <tr><td>CG not forward of (on the ground)</td><td class="r">{{ ac.fwd_ground_pct }} % MAC</td><td><span class="est">ESTIMATE</span></td></tr>
+      <tr><td>A single load over 50,000 lb (22,680 kg) through the nose door needs a nose gear jack under the axle first; over 100,000 lb: coordinate with Boeing</td><td class="r">jack ~8-13 min</td><td><span class="src">SOURCE</span> <a href="#s1">1</a> -- the jack is modelled (time, LIR, loadsheet); a single load is at most {{ "{:,}".format(max_load) }} kg, so the Boeing case can't arise</td></tr>
+    </table>
+
+    <h2 id="positions">Positions</h2>
+    <p>Layout, balance arms and contour heights after the WBM excerpts (<a href="#s1">1</a>); main deck maximum weights by
+      zone from Boeing's sheet (<a href="#s3">3</a>) -- which rows are in which zone is our <span class="est">ESTIMATE</span>;
+      lower hold limits as Boeing's. ULD maximum gross weights: {% for k, u in lay.ulds.items() if u.max_kg %}{{ k }}
+      {{ "{:,}".format(u.max_kg) }} kg{% if not loop.last %}, {% endif %}{% endfor %} (PMC: <a href="#s5">5</a>; the rest
+      IATA ratings, <span class="est">ESTIMATE</span>).</p>
+    <table>
+      <tr><th>Position</th><th>Deck</th><th class="r">Arm (in)</th><th class="r">Max kg (in use)</th><th class="r">Boeing's figure</th><th class="r">Height (in)</th></tr>
+      {% for p in positions %}<tr{% if p.boeing and p.max_kg > p.boeing %} style="background:#fde3e1"{% endif %}>
+        <td>{{ p.name }}</td><td>{{ p.deck }}</td><td class="r">{{ p.arm }}</td><td class="r">{{ "{:,}".format(p.max_kg) }}</td>
+        <td class="r">{% if p.boeing %}{{ "{:,}".format(p.boeing) }} <small>{{ p.zone }}</small>{% endif %}</td><td class="r">{{ p.height }}</td></tr>{% endfor %}
+    </table>
+    <p class="warn"><b>For review:</b> Boeing's sheet gives the limits per zone (nose 3,720 / forward 4,808 / over the wing
+      8,210 / aft 4,808 / tail 2,041 kg per 96x125 position) but not where each zone begins and ends: we've taken nose
+      A1-B1, forward C-F, over the wing G-L, aft M-S, tail T. A ULD's own rating (6,804 kg for a PMC) can be lower than its
+      position's.</p>
+
+    <h2 id="floor">Floor loading</h2>
+    <table>
+      <tr><th>Limit</th><th>Value</th><th>Source</th><th>In Flight Centre</th></tr>
+      <tr><td>Main deck running load (nose / forward / wing / aft / tail)</td><td>85 / 170 / 290 / 170 / 36 lb/in<br><small>(15 / 30 / 52 / 30 / 6 kg/cm)</small></td><td><span class="src">SOURCE</span> <a href="#s3">3</a></td><td>not checked yet (the per-position limits above follow from it)</td></tr>
+      <tr><td>Lower hold running load</td><td>116 lb/in (21 kg/cm); 78 near the aft end</td><td><span class="src">SOURCE</span> <a href="#s3">3</a></td><td>not checked yet</td></tr>
+      <tr><td>Area load (per square metre), point loads</td><td>not published</td><td>the WBM requires area, cumulative and compartment checks (<a href="#s1">1</a>) but the excerpts have no figures</td><td>not checked</td></tr>
+      <tr><td>Shoring for loads over a ULD's or the floor's rated bearing</td><td>planks / plywood to spread the load</td><td><span class="src">SOURCE</span> <a href="#s4">4</a></td><td>noted as special handling (HEAVY: spreader boards)</td></tr>
+      <tr><td>Tie-down fittings</td><td>seat track attachment 2,769 lb max; fittings 0-5,000 lb by strap angle</td><td><span class="src">SOURCE</span> <a href="#s4">4</a></td><td>not modelled (tie-down time only)</td></tr>
+    </table>
+
+    <h2 id="doors">Doors and ULDs</h2>
+    <table>
+      <tr><th>Door</th><th>Size</th><th>Rules in use</th><th>Source</th></tr>
+      <tr><td>Main deck cargo door (LH, row {{ lay.side_door.row }})</td><td>{{ lay.side_door.width }} x {{ lay.side_door.height }} in</td><td>loads up to {{ lay.side_door.max_len }} in long, shorter the wider they are (they must turn inside; thin ones up to {{ lay.side_door.thin_max_len }} in)</td><td>size <span class="src">SOURCE</span> <a href="#s5">5</a>; length rule <span class="est">ESTIMATE</span> (after the package tables)</td></tr>
+      <tr><td>Nose door</td><td>{{ lay.nose_door.width }} x {{ lay.nose_door.height }} in</td><td>up to {{ lay.nose_door.height }} in high, {{ lay.nose_door.max_len }} in long</td><td><span class="src">SOURCE</span> <a href="#s5">5</a></td></tr>
+      <tr><td>Lower hold doors (RH)</td><td>{{ lay.lower_door.width }} x {{ lay.lower_door.height }} in</td><td>pallets and AKEs</td><td><span class="src">SOURCE</span> <a href="#s2">2</a></td></tr>
+    </table>
+    <table>
+      <tr><th>ULD</th><th>Size</th></tr>
+      {% for k, u in lay.ulds.items() %}<tr><td>{{ k }}</td><td>{{ u.desc }}</td></tr>{% endfor %}
+    </table>
+
+    <h2 id="fuel">Fuel</h2>
+    <table>
+      <tr><th>Tank</th><th class="r">Capacity (kg)</th><th class="r">Arm (in)</th><th class="r">% MAC</th></tr>
+      {% for t in fuel.tanks %}<tr><td>{{ t.tank }}</td><td class="r">{{ "{:,}".format(t.kg) }}</td><td class="r">{{ t.arm }}</td><td class="r">{{ "%.1f"|format(ac.pct_mac(t.arm)) }}</td></tr>{% endfor %}
+    </table>
+    <p>Fill order: {% for g in fuel.order %}{{ g|join("+") }}{% if not loop.last %} → {% endif %}{% endfor %}. Capacities
+      <span class="src">SOURCE</span> <a href="#s6">6</a> (PSX's); the arms <span class="est">ESTIMATE</span>, used only for
+      the ground checks (nose gear load, tail tip) -- real physics, since PSX never tips.</p>
+    <p><b>PSX's CG with fuel</b> is not a weighted average: PSX adds to the ZFW CG a shift per tank group that depends
+      only on that group's fuel, whatever the ZFW and its CG <span class="src">SOURCE</span> <a href="#s6">6</a>. Flight
+      Centre uses the same shifts for everything PSX sees -- the CG it writes to PSX (TrueCg, the CG with the fuel aboard
+      now), the take-off CG on the result and the loadsheet, and its limits -- so they agree with PSX's FMC.</p>
+    <table>
+      <tr><th>Tank group</th><th>Fuel (kg) → CG shift (% MAC)</th></tr>
+      {% for g in fuel.psx_shift.groups %}<tr><td>{{ g }}</td><td>{% for kg, sh in fuel.psx_shift[g] %}{{ "{:,}".format(kg) }} → {{ "%+.1f"|format(sh) }}{% if not loop.last %} · {% endif %}{% endfor %}{% if g in ("STAB", "AUX") %} <span class="est">ESTIMATE</span>{% endif %}</td></tr>{% endfor %}
+    </table>
+    <p><b>Take-off stab trim</b> on the loadsheet: PSX's FMC's own (TAKEOFF REF) by gross weight and take-off CG,
+      interpolated and rounded to 0.5 units like the FMC <span class="src">SOURCE</span> <a href="#s6">6</a>; flaps 10 and
+      20 give the same. 250 t at CG 12 % showed no trim: 7.5 there is our <span class="est">ESTIMATE</span>.</p>
+    <table>
+      <tr><th>Gross weight (t)</th><th>CG % MAC → trim (units)</th></tr>
+      {% for w, pts in stab_trim %}<tr><td class="r">{{ w }}</td><td>{% for cg, u in pts %}{{ cg }} → {{ "%.1f"|format(u) }}{% if not loop.last %} · {% endif %}{% endfor %}</td></tr>{% endfor %}
+    </table>
+
+    <h2 id="times">Times and hiccups</h2>
+    <p>All <span class="est">ESTIMATE</span>s (after crews' reports: a full 747F turn takes 60-90 minutes), at the
+      "normal" settings; the team and cargo-problem selectors scale them.</p>
+    <table>
+      <tr><th>What</th><th>Value</th></tr>
+      <tr><td>Doors opening (nose / side / lower / bulk)</td><td>{{ t.open }}</td></tr>
+      <tr><td>Loader driving up (nose / side / lower / bulk)</td><td>{{ t.loader }}</td></tr>
+      <tr><td>Loadmaster's walk L1 → main deck door; → nose door after it</td><td>{{ t.walk }}</td></tr>
+      <tr><td>Hiccup chances per ULD</td><td>{% for k, v in odds %}{{ k }} {{ "%.1f"|format(v * 100) }} %{% if not loop.last %} · {% endif %}{% endfor %}</td></tr>
+      <tr><td>Team (handling problems × / pace ×)</td><td>{% for k, c in crews %}{{ c.title }}: × {{ c.factor }} / × {{ c.pace }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td></tr>
+      <tr><td>Cargo problems ×</td><td>{% for k, v in trouble %}{{ k }} × {{ v }}{% if not loop.last %} · {% endif %}{% endfor %}</td></tr>
+    </table>
+
+    <h2 id="review">Open questions for a loadmaster</h2>
+    <ol>
+      <li>Main deck position limits by zone (above): where do nose / forward / wing / aft zones begin and end?</li>
+      <li>Empty weight and empty CG of a typical 747-400F; the ZFW and take-off CG envelopes.</li>
+      <li>Minimum nose gear share (tail tip margin) used in practice, the forward CG limit on the ground, nose wheel tiedown capacity.</li>
+      <li>Area/point loads and running loads: what a load planner checks, and when shoring is needed.</li>
+      <li>Loading times, door order, typical hiccups and how often they happen.</li>
+    </ol>
+  </div>
+</body>
+</html>

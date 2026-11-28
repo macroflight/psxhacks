@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Unloading report {{ plan.flight or sim_name }} — PSCC Flight Centre</title>
+  <style>
+    body { font-family: system-ui, sans-serif; color: #14202c; margin: 18px auto; max-width: 900px; font-size: 13px; }
+    .bar { background: #14283d; color: #fff; padding: 10px 16px; display: flex; justify-content: space-between; }
+    .bar h1 { margin: 0; font-size: 20px; letter-spacing: .03em; }
+    .bar.small { padding: 6px 12px; margin-top: 14px; font-weight: 700; font-size: 13px; }
+    .box { border: 1px solid #c9d2db; border-top: 0; padding: 8px 10px; }
+    table { width: 100%; border-collapse: collapse; }
+    th { text-align: left; font-size: 11px; color: #5a6b7c; border-bottom: 1px solid #9aa8b6; padding: 3px 4px; }
+    td { padding: 3px 4px; border-bottom: 1px solid #e3e8ed; }
+    td.r { text-align: right; font-family: ui-monospace, monospace; }
+    .warn { color: #b3261e; font-weight: 700; }
+    .foot { color: #5a6b7c; font-size: 11px; margin-top: 10px; }
+    @media print { .noprint { display: none; } body { margin: 0; } }
+  </style>
+</head>
+<body>
+  <div class="noprint">Print it with your browser (Ctrl/Cmd+P).</div>
+  <div class="bar"><h1>UNLOADING REPORT</h1><span>{{ plan.flight or "" }} {{ plan.route or "" }} · B744F {{ tail }}</span></div>
+  <div class="box">
+    <p><b>Unloading started:</b> {{ started or "—" }} ({{ "automatically on arrival: parked, engines off, beacon off" if arrival.stage in ("unloading", "unloaded") else "" }})
+      · <b>{{ "Complete, all doors closed" if u.phase == "done" else ("ABORTED" if u.phase == "aborted" else "In progress") }}:</b> {{ done or "—" }}
+      · {{ off|length }} of {{ u.order|length }} ULD off</p>
+    {% if still and u.phase != "loading" %}<p class="warn">Still aboard: {{ still|join(", ") }}</p>{% endif %}
+  </div>
+  <div class="bar small">ULDS OFF, IN ORDER</div>
+  <div class="box"><table>
+    <tr><th>#</th><th>T+min</th><th>ID</th><th>Was at</th><th>Door</th><th>Contents</th><th class="r">kg</th></tr>
+    {% for x in off %}<tr><td>{{ loop.index }}</td><td>{{ x.minute }}</td><td>{{ x.id }}</td><td>{{ x.positions }}</td>
+      <td>{{ x.door|upper }}</td><td>{{ x.ld.desc }}{% if x.ld.dg %} ⚠ {{ x.ld.dg }}{% endif %}</td><td class="r">{{ "{:,}".format(x.kg) }}</td></tr>{% endfor %}
+  </table></div>
+  <div class="bar small">DAMAGE, HOLDS AND DANGEROUS GOODS</div>
+  <div class="box">
+    {% for d in u.damage %}<p class="warn">{{ d.id }}: {{ d.text }}</p>{% endfor %}
+    {% if not u.damage %}<p>No damage found.</p>{% endif %}
+    {% if u.held_once %}<p><b>Customs holds:</b> {{ u.held_once.keys()|join(", ") }}</p>{% endif %}
+    {% for k, v in dg.items() %}<p><b>{{ k }}</b> -- {{ v|length }} PCS off: {{ v|join(" ") }} (NOTOC items accounted for)</p>{% endfor %}
+  </div>
+  <p class="foot">PSCC Flight Centre · {{ sim_name }} · plan {{ row.id }} · FLIGHT SIMULATION ONLY</p>
+</body>
+</html>

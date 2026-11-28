@@ -61,7 +61,7 @@ tomlcheck:
 unittests:
 	$(info * LINT: Running unit tests)
 	. $(LINTVENVDIR)/bin/activate; python3 -m unittest -v router/frankenrouter/*.py test_fw_planner.py fp_cargo.py
-	. $(LINTVENVDIR)/bin/activate; python3 -m unittest frankencargo.engine.tests.test_cargo_engine frankencargo.engine.tests.test_cargo_loading
+	. $(LINTVENVDIR)/bin/activate; python3 -m unittest frankencargo.engine.tests.test_cargo_engine frankencargo.engine.tests.test_cargo_loading frankencargo.test_frankencargo frankencargo.test_cluster
 
 pslint:
 	$(info * LINT: Running PSScriptAnalyzer on PowerShell scripts)

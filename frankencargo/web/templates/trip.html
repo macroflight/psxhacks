@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Trip {{ trip.route|join("-") }} — frankencargo</title>
+  {% include "_head.html" %}
+  <link rel="stylesheet" href="{{ path_prefix }}/static/cargo.css?v={{ static_version('cargo.css') }}">
+  <style>
+    .tr-main { max-width: 980px; margin: 0 auto; padding: 12px; }
+    .tr-legs td, .tr-legs th { padding: 4px 10px; text-align: left; }
+    .tr-box { background: #fff; border-radius: 8px; padding: 12px 16px; margin: 12px 0; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+    .tr-box form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .tr-note { color: #667; font-size: .9em; }
+  </style>
+</head>
+<body class="cg-body">
+  <main class="tr-main">
+    <div><a href="{{ path_prefix }}/manual" target="_blank">Help</a> · <span class="cg-hint">{{ role_text }}</span></div>
+    <h1>📦 Trip {{ trip.route|join(" - ") }}</h1>
+    <p>{% if trip.airline %}{{ trip.airline }} · {% endif %}{{ trip.description }}
+      {% if trip.completed_at %}<b>Completed {{ trip.completed_at }}Z.</b>{% endif %}</p>
+    <div class="tr-box">
+      <h2>Aircraft</h2>
+      <p>{{ aircraft.tail }} · 747-400F · empty weight {{ "{:,}".format(aircraft.dow_kg) }} kg · MZFW {{ "{:,}".format(aircraft.mzfw_kg) }} kg ·
+        MTOW {{ "{:,}".format(aircraft.mtow_kg) }} kg</p>
+      <p class="tr-note">Changed on any leg's page (Aircraft) while nothing is loading or aboard.</p>
+    </div>
+    <div class="tr-box">
+      <h2>Legs</h2>
+      <table class="tr-legs">
+        <thead><tr><th>Leg</th><th>Route</th><th>Flight</th><th>Status</th><th>ULDs</th><th>From earlier legs</th><th>Payload</th><th></th></tr></thead>
+        <tbody>
+        {% for f in flights %}
+          <tr><td>{{ f.leg }}{% if f.leg == current %} ◀{% endif %}</td><td>{{ f.dep }} - {{ f.arr }}</td><td>{{ f.flight or "" }}</td>
+            <td>{{ "completed" if f.completed_at else f.status }}{% if f.status == "draft" and f.ok is sameas false %} (doesn't check out yet){% endif %}</td>
+            <td>{{ f.loads }}</td><td>{{ f.through or "" }}</td>
+            <td>{% if f.payload_kg %}{{ "{:,}".format(f.payload_kg) }} kg{% endif %}</td>
+            <td><a href="{{ path_prefix }}/leg/{{ f.leg }}">Open</a></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="tr-box">
+      <h2>Save and load</h2>
+      <form method="get" action="{{ path_prefix }}/trip.json"><button>Save the Trip to a file</button>
+        <span class="tr-note">Everything: legs, plans, loadings, logs (state {{ seq }}).</span></form>
+      {% if not readonly %}
+      <form method="post" action="{{ path_prefix }}/trip/upload" enctype="multipart/form-data" style="margin-top:10px">
+        <input type="file" name="file" accept=".json,application/json" required>
+        <button {% if busy %}disabled title="A leg is loading or has cargo aboard"{% endif %}>Load a Trip from a file</button>
+        <span class="tr-note">Replaces this Trip. A loading under way in the file is taken back to its finished plan.</span>
+      </form>
+      {% endif %}
+      {% if path %}<p class="tr-note">Working copy: {{ path }}</p>{% endif %}
+    </div>
+    {% if not readonly %}
+    <div class="tr-box">
+      <h2>New Trip</h2>
+      <form method="post" action="{{ path_prefix }}/trip/new">
+        <label>Route <input name="route" placeholder="ESSA-EHAM-KJFK" required maxlength="80"></label>
+        <label>Airline <input name="airline" maxlength="40"></label>
+        <label>Description <input name="description" maxlength="120"></label>
+        <button {% if busy %}disabled title="A leg is loading or has cargo aboard"{% endif %}>New Trip</button>
+      </form>
+      <p class="tr-note">Two or more airports: a leg each between them. The aircraft stays as it is. Save this Trip first if you want to keep it.</p>
+    </div>
+    {% endif %}
+  </main>
+</body>
+</html>
