@@ -87,6 +87,12 @@ if ($StartAcarsPrint -and -not $StartFrankenprint ) {
     Start-Process powershell -ArgumentList "-File", "$PSScriptRoot\restart_acarsprint.ps1"
 }
 
+if ($StartFrankencargo ) {
+    AddonDelay
+    Write-Output "Starting FrankenCargo..."
+    Start-Process powershell -ArgumentList "-File", "$PSScriptRoot\restart_frankencargo.ps1", "-Port", "$FrankenrouterSlavePort"
+}
+
 if ($StartFrankenprint ) {
     AddonDelay
     Write-Output "Starting FrankenPrinter..."

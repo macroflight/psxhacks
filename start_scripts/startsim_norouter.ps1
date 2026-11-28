@@ -82,6 +82,12 @@ if ($StartFrankenpilot ) {
     Invoke-WindowPosition "frankenpilot"
 }
 
+if ($StartFrankencargo ) {
+    Write-Output "Starting FrankenCargo..."
+    Start-Process powershell -ArgumentList "-File", "$PSScriptRoot\restart_frankencargo.ps1", "-Port", "$FrankenrouterMasterPort"
+    Invoke-WindowPosition "frankencargo"
+}
+
 if ($StartPsxNetMsfsRouter ) {
     Write-Output "Starting PSX.NET.MSFS.Router..."
     Start-Process powershell -ArgumentList "-File", "$PSScriptRoot\restart_psx_net_msfs_router.ps1"

@@ -60,6 +60,12 @@ if ($StartFrankenpilot ) {
     Start-Process powershell -ArgumentList "-File", "$PSScriptRoot\restart_frankenpilot.ps1"
 }
 
+if ($StartFrankencargo ) {
+    AddonDelay
+    Write-Output "Starting FrankenCargo..."
+    Start-Process powershell -ArgumentList "-File", "$PSScriptRoot\restart_frankencargo.ps1", "-Port", "$FrankenrouterMasterPort"
+}
+
 if ($StartSrslPsxMaster ) {
     AddonDelay
     Write-Output "Starting SRSL-PSX..."

@@ -1,5 +1,13 @@
 # start_scripts changelog
 
+## Unreleased
+
+- **New: FrankenCargo** (`$StartFrankencargo`, `$FrankencargoOptions`,
+  `$FrankencargoRepo`), started on the master sim, every slave sim and a
+  sim without a router, each with its own router's port. See the
+  FrankenCargo section in `psxhacks-start-override-EXAMPLE.ps1` and
+  docs/frankencargo.md.
+
 ## 1.16.0 (2026-11-27)
 
 - **New: `setup_python_venv.ps1 -Update`** brings an existing virtual

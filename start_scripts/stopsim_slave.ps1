@@ -42,6 +42,7 @@ KillProcess "PSX.NET.MSFS.Client"
 . "$PSScriptRoot\stop_frankenboostproxy.ps1"
 . "$PSScriptRoot\stop_frankenstutter.ps1"
 . "$PSScriptRoot\stop_frankenprint.ps1"
+. "$PSScriptRoot\stop_frankencargo.ps1"
 . "$PSScriptRoot\stop_acarsprint.ps1"
 . "$PSScriptRoot\stop_srsl_psx_slave.ps1"
 

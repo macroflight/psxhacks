@@ -622,6 +622,22 @@
 
 
 # ---------------------------------------------------------------------------
+# FrankenCargo settings (every sim of a shared cockpit, or a sim without a router)
+#
+# 747-400F cargo planning and loading on its own web page (port 9758,
+# --web-port; --web-host=0.0.0.0 for other computers such as an iPad, no
+# login): a Trip is planned and loaded on the simulated aircraft or on PSX,
+# whose ZFW, CG, cargo doors and printer follow the loading. In a shared
+# cockpit run it on every sim: one runs the cargo, the others follow it and
+# one takes over if it goes. Started with this sim's own router port. See
+# docs/frankencargo.md. Needs the jinja2 package (requirements.txt).
+# ---------------------------------------------------------------------------
+#$StartFrankencargo   = $true   # FrankenCargo
+#$FrankencargoOptions = @("--name=CAPT")
+#$FrankencargoRepo    = $null
+
+
+# ---------------------------------------------------------------------------
 # FrankenControl settings (master sim)
 #
 # NOTE: started from startsim_master.ps1 - see the FrankenTanker settings

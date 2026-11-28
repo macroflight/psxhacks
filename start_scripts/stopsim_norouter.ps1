@@ -29,6 +29,7 @@ KillPythonScript "frankentanker.py"
 KillPythonScript "frankenweather.py"
 KillPythonScript "frankenpush.py"
 KillPythonScript "frankenpilot.py"
+KillPythonScript "frankencargo.py"
 KillPythonScript "frankenboostproxy.py"
 KillPythonScript "frankenstutter.py"
 
