@@ -826,6 +826,20 @@ class TestUnloading(unittest.TestCase):
         self.assertTrue(any("OFF (IN THE WAY), GOES BACK IN LATER" in t for t in texts))
         self.assertEqual(loading.weights(AC, plan, res, u)["zfw_kg"], AC.dow_kg + 4 * 3000)
 
+    def test_no_extra_pallet_offer_while_unloading(self):
+        # (psxhacks' campaign, seeds 145/150/289) a rehandled ULD going back in at a stop is "in position" like a loaded
+        # one -- it must not bring Load Control's extra-pallet offer: nobody answers it there and the stop never ends
+        loads = [pmc(1, "EL", dest="PANC"), pmc(2, "FL"), pmc(3, "CL"), pmc(4, "KL"), pmc(5, "KR")]
+        plan, res = make(loads, route="ESSA-PANC-RJAA")
+        rng = random.Random(1)
+        with mock.patch.multiple(loading, NO_SHOW=0, STUCK=0, LOADER_BREAKS=0, WEIGHT_OFF=0, PAPERWORK=0, EXTRA=0):
+            st = loading.start(AC, plan, res, 0.0, rng)
+            run(plan, res, st, rng)
+        u, evs = self.unload_leg(plan, res, st, st["wall"] + st["t"], 1, EXTRA=1.0)    # (asserts no decision)
+        self.assertTrue(u["rehandle"])
+        self.assertEqual(u["phase"], "done")
+        self.assertFalse(any("MORE PALLET" in t for _, t in evs))
+
     def test_holds_and_damage(self):
         plan, res, st, now = self.loaded(preset="light", seed=1)
         u, evs = self.unload(plan, res, st, now, HOLD=1.0, DAMAGE=1.0)

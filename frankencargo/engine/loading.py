@@ -563,7 +563,9 @@ def _step(ac, plan, result, st, items, by, rng, ev):
                 w = weights(ac, plan, result, st)
                 trace(st, "in_position", id=i, door=name, at="+".join(result["placed"][i]["positions"]),
                       zfw=w["zfw_kg"], zfw_pct=w["zfw_pct"], aboard=len(st["aboard"]))
-                if not st.get("extra_asked") and not st["decision"] and rng.random() < _odds(st, "EXTRA"):
+                # (not while unloading: a rehandled ULD going back in -- nobody answers an offer there)
+                if not st.get("unload") and not st.get("extra_asked") and not st["decision"] and \
+                        rng.random() < _odds(st, "EXTRA"):
                     _ask_extra(ac, plan, result, st, items, by, rng, ev)
                 if not st.get("unload") and rng.random() < _odds(st, "PAPERWORK"):
                     # (Mats) someone checks the paperwork later: it's heavier than declared
