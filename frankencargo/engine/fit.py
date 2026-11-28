@@ -5,6 +5,8 @@ CG target, pinned ones where they're pinned.
 A placement: {"positions": [names], "deck", "cells": [(deck, row, lane)], "arm", "doors": ["nose"/"side"/"FWD"/
 "AFT"/"BULK"], "per_pos_kg"}."""
 import math
+import threading
+import time
 
 from frankencargo.engine import balance, model
 
@@ -237,32 +239,76 @@ def fit(ac, loads, rank=None, target_pct=None, late_policy=None, rehandle=False,
             best = (score, f)
         if score[:3] == (0, 0, False):
             break                           # (every leg within 2 % MAC of the target: good enough)
+        if out_of_time():
+            break
     return best[1]
 
 
+_budget = threading.local()     # (per thread: the loader checks plans in worker threads side by side)
+
+
+def set_deadline(t):
+    """Searches stop at this time.monotonic() (None: no limit) and use the best found so far -- check_plan's budget
+    (psxhacks' campaign, finding 5b: an overfull Trip leg took minutes). Returns the previous one."""
+    old = getattr(_budget, "t", None)
+    _budget.t = t
+    return old
+
+
+def out_of_time():
+    t = getattr(_budget, "t", None)
+    return t is not None and time.monotonic() > t
+
+
 class _Placed(dict):
-    """{load id: placement} that counts its changes (ver), so _fit's in_way works out what's placed once per change."""
-    ver = 0
+    """{load id: placement} keeping, as it changes, the cells taken per rank and by cargo aboard, so _fit's in_way
+    needn't work them out again for every candidate (psxhacks' campaign, finding 5). ver counts the changes."""
+
+    def __init__(self, rank=None, last=1, aboard_ids=()):
+        super().__init__()
+        self.ver, self.rank, self.last, self.aboard_ids = 0, rank or {}, last, set(aboard_ids)
+        self.by_rank, self.aboard, self.aboard_cells = {}, frozenset(), set()
+
+    def _add(self, k, v):
+        cells = set(map(tuple, v["cells"]))
+        self.by_rank.setdefault(self.rank.get(k, self.last), set()).update(cells)
+        if k in self.aboard_ids:
+            self.aboard, self.aboard_cells = self.aboard | {k}, self.aboard_cells | cells
+
+    def _drop(self, k):
+        v = super().__getitem__(k)
+        cells = set(map(tuple, v["cells"]))
+        self.by_rank[self.rank.get(k, self.last)] -= cells
+        if k in self.aboard_ids:
+            self.aboard, self.aboard_cells = self.aboard - {k}, self.aboard_cells - cells
 
     def __setitem__(self, k, v):
         self.ver += 1
+        if k in self:
+            self._drop(k)
         super().__setitem__(k, v)
+        self._add(k, v)
 
     def __delitem__(self, k):
         self.ver += 1
+        self._drop(k)
         super().__delitem__(k)
 
     def clear(self):
         self.ver += 1
         super().clear()
+        self.by_rank, self.aboard, self.aboard_cells = {}, frozenset(), set()
 
-    def pop(self, *a):
-        self.ver += 1
-        return super().pop(*a)
+    def pop(self, k, *d):
+        if k in self:
+            v = self[k]
+            del self[k]
+            return v
+        return d[0] if d else super().pop(k)
 
     def update(self, *a, **kw):
-        self.ver += 1
-        super().update(*a, **kw)
+        for k, v in dict(*a, **kw).items():
+            self[k] = v
 
 
 def _fit(ac, loads, rank, nose_bias, target_pct=None, late_policy=None, rehandle=False, max_nodes=None):
@@ -314,7 +360,7 @@ def _fit(ac, loads, rank, nose_bias, target_pct=None, late_policy=None, rehandle
     nodes = [0]
     used = set()
     bulk = [0.0]
-    placed = _Placed()
+    placed = _Placed(rank, last, {x["id"] for x in loads if x.get("aboard")})
     ahead = []                      # cells ahead of nose-only loads: no side-door-only load there
 
     def blocked(c):
@@ -333,12 +379,8 @@ def _fit(ac, loads, rank, nose_bias, target_pct=None, late_policy=None, rehandle
 
     def view():
         if snap["ver"] != placed.ver:
-            by_rank = {}
-            for j, cj in placed.items():
-                by_rank.setdefault(rank.get(j, last), set()).update(map(tuple, cj["cells"]))
-            ab = tuple(sorted(j for j in placed if j in aboard_ids))
-            snap.update(ver=placed.ver, by_rank=by_rank, later={}, aboard=ab,
-                        aboard_cells={tuple(x) for j in ab for x in placed[j]["cells"]})
+            snap.update(ver=placed.ver, by_rank=placed.by_rank, later={}, aboard=placed.aboard,
+                        aboard_cells=placed.aboard_cells)
         return snap
 
     def later(v, r):
@@ -383,7 +425,7 @@ def _fit(ac, loads, rank, nose_bias, target_pct=None, late_policy=None, rehandle
             best["placed"] = dict(placed)
         if k == len(todo):
             return True
-        if nodes[0] > (max_nodes or MAX_NODES):
+        if nodes[0] > (max_nodes or MAX_NODES) or (nodes[0] & 255 == 0 and out_of_time()):
             return False
         ld = todo[k]
         for c in cands[ld["id"]]:

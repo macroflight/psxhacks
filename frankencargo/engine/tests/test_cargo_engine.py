@@ -691,3 +691,38 @@ class TestMayFitOnTop(unittest.TestCase):
         self.assertFalse(sequence._may_fit_on_top(ac, plan, everything, by["P1"]))
         self.assertTrue(sequence._may_fit_on_top(ac, plan, everything, by["B"]))           # (the bulk hold is empty)
         self.assertTrue(sequence._may_fit_on_top(ac, plan, {"placed": {}}, by["BIG"]))
+
+
+class TestRehandleOfferAft(unittest.TestCase):
+    def test_offer_found_with_the_new_cargo_further_aft(self):
+        # (psxhacks' campaign, seed 6 leg 3) P04 aboard in the side doorway (PL): the room left is behind it, and aimed
+        # mid the rehandled layout had the ZFW CG forward of its limit -- no offer; aimed further aft there is one
+        plan = dict({'fuel_remaining': 10000, 'fuel_planned': 61000, 'tiedown': True, 'route': 'PANC-ESSA', 'stops': ['PANC', 'ESSA', 'KJFK'], 'leg_no': 3, 'dow_kg': 166500, 'mzfw_kg': 276691, 'mtow_kg': 396893}, loads=[{'id': 'P06', 'uld': 'PMC', 'kg': 4810, 'h': 96, 'code': 'MAIL', 'aboard': True, 'pin': 'JL'}, {'id': 'P09', 'uld': 'PMC', 'kg': 3570, 'h': 96, 'code': 'GEN', 'aboard': True, 'pin': 'DR', 'dest': 2}, {'id': 'FISH5', 'uld': 'PMC', 'kg': 4260, 'h': 96, 'code': 'PES', 'aboard': True, 'pin': 'JR'}, {'id': 'P01-2', 'uld': 'PMC', 'kg': 2240, 'h': 96, 'code': 'MAIL', 'aboard': True, 'pin': 'ML', 'dest': 2}, {'id': 'P04', 'uld': 'PMC', 'kg': 1730, 'h': 96, 'code': 'GEN', 'aboard': True, 'pin': 'PL', 'dest': 2}, {'id': 'P06-2', 'uld': 'PMC', 'kg': 3220, 'h': 96, 'code': 'TEXT', 'aboard': True, 'pin': 'LR'}, {'id': 'P11', 'uld': 'PMC', 'kg': 4050, 'h': 96, 'code': 'TEXT', 'aboard': True, 'pin': 'KR'}, {'id': 'P01', 'uld': 'PMC', 'kg': 2780, 'h': 96, 'code': 'GEN'}, {'id': 'P02', 'uld': 'PMC', 'kg': 3530, 'h': 96, 'code': 'MAIL'}, {'id': 'P03', 'uld': 'PMC', 'kg': 2250, 'h': 96, 'code': 'GEN', 'dest': 2}, {'id': 'P04-2', 'uld': 'PMC', 'kg': 3560, 'h': 96, 'code': 'GEN', 'dest': 2}, {'id': 'P05-2', 'uld': 'PMC', 'kg': 3750, 'h': 96, 'code': 'TEXT'}, {'id': 'P06-2-3', 'uld': 'PMC', 'kg': 3860, 'h': 96, 'code': 'PER'}, {'id': 'P07-2', 'uld': 'PMC', 'kg': 2190, 'h': 96, 'code': 'GEN'}, {'id': 'P08-2', 'uld': 'PMC', 'kg': 3640, 'h': 96, 'code': 'TEXT'}, {'id': 'P09-2', 'uld': 'PMC', 'kg': 3850, 'h': 96, 'code': 'GEN'}, {'id': 'P50', 'uld': 'PMC', 'kg': 2310, 'h': 63, 'code': 'MAIL'}, {'id': 'P51', 'uld': 'PMC', 'kg': 2010, 'h': 63, 'code': 'PER'}, {'id': 'P52', 'uld': 'PMC', 'kg': 2890, 'h': 63, 'code': 'MAIL'}, {'id': 'AKE1', 'uld': 'AKE', 'kg': 740, 'h': 64, 'code': 'MAIL'}])
+        ac = aircraft.for_plan(plan)
+        r = sequence.check_plan(ac, model.clean_plan(ac, plan))
+        self.assertEqual(r["ask_rehandle"]["loads"], ["P04-2", "P03"])
+        self.assertIn("P04", r["ask_rehandle"]["aboard"])
+        r = sequence.check_plan(ac, model.clean_plan(ac, dict(plan, rehandle_ok=True)))
+        self.assertTrue(r["ok"], r["problems"])
+        self.assertFalse(r["unplaced"])
+
+
+class TestPlanBudget(unittest.TestCase):
+    def test_deadline_ends_searches_and_is_restored(self):
+        # (psxhacks' campaign, finding 5b) check_plan's searches stop at its budget, keeping the best so far
+        import time as _time
+        ac = aircraft.load()
+        plan = model.clean_plan(ac, {"loads": model.preset("general", random.Random(1)), "fuel_remaining": 20000,
+                                     "fuel_planned": 100000})
+        self.assertFalse(fit.out_of_time())
+        old = fit.set_deadline(_time.monotonic() - 1)          # (already past)
+        try:
+            self.assertTrue(fit.out_of_time())
+            f = fit.fit(ac, plan["loads"])
+            self.assertTrue(f["placed"])                        # (the greedy placement still)
+        finally:
+            fit.set_deadline(old)
+        with mock.patch.object(sequence, "PLAN_BUDGET_S", 0.0):
+            r = sequence.check_plan(ac, plan)
+        self.assertIn("placed", r)
+        self.assertFalse(fit.out_of_time())                     # (no deadline left behind)

@@ -319,7 +319,7 @@ def _by_priority(ac, plan, rank, tgt, late, f, r):
         best = attempt([])
         if best is None:
             return f, r
-    while hi - lo > 1:
+    while hi - lo > 1 and not fit.out_of_time():
         mid = (lo + hi) // 2
         got = attempt(free[:mid])
         if got:
@@ -328,6 +328,8 @@ def _by_priority(ac, plan, rank, tgt, late, f, r):
             hi = mid
     sub = free[:lo]
     for ld in free[lo + 1:]:                # (a later, smaller load may still fit on top)
+        if fit.out_of_time():
+            break
         if not _may_fit_on_top(ac, plan, best[0], ld):
             continue
         got = attempt(sub + [ld])
@@ -342,14 +344,28 @@ def _by_priority(ac, plan, rank, tgt, late, f, r):
     return f2, r2
 
 
+PLAN_BUDGET_S = 15.0      # (psxhacks' campaign, finding 5b) check_plan's searches stop by then, keeping the best so far
+
+
 def check_plan(ac, plan):
     """Fit and order a cleaned plan: {"placed": {id: placement}, "unplaced": {id: why}, ...plan_order's}."""
+    from frankencargo.engine import fit
+    old = fit.set_deadline(time.monotonic() + PLAN_BUDGET_S)
+    try:
+        return _check_plan(ac, plan)
+    finally:
+        fit.set_deadline(old)
+
+
+def _check_plan(ac, plan):
     from frankencargo.engine import fit
     rank = model.stop_rank(plan)
     policy = plan.get("late_policy")
     for tgt in (None,) + FALLBACK_TARGETS:
         # (the CG aimed a little aft of mid; if no safe loading order exists that way -- heavy cars filling the main
         # deck front to back -- a target nearer the old one is tried)
+        if tgt is not None and fit.out_of_time():
+            break
         f = fit.fit(ac, plan["loads"], rank, target_pct=tgt, late_policy="door" if policy == "door" else "balance")
         r = plan_order(ac, plan, f["placed"])
         if not r["problems"] or f["unplaced"]:
@@ -364,14 +380,20 @@ def check_plan(ac, plan):
     if walled:
         # (Mats, 2026-11-28) room only behind the cargo aboard: rehandling it (off and back on) costs loading time --
         # the crew's choice (plan "rehandle_ok"), offered with what comes off and the time it takes
-        f2 = fit.fit(ac, plan["loads"], rank, target_pct=tgt, late_policy="door" if policy == "door" else "balance",
-                     rehandle=True)
-        r2 = plan_order(ac, plan, f2["placed"], rehandle=True)
-        more = [i for i in walled if i in f2["placed"]]
-        if more and r2.get("rehandle") and not r2["problems"]:
-            offer = {"loads": more, "aboard": r2["rehandle"], "minutes": REHANDLE_MIN * len(r2["rehandle"])}
-            if plan.get("rehandle_ok"):
-                f, r = f2, r2
+        # (psxhacks' campaign, finding 7) the CG aimed at as the plan was, then elsewhere: the cargo aboard may leave
+        # only aft room for the new loads balanced (aimed mid, the offer had the ZFW CG forward of its limit)
+        for t2 in dict.fromkeys((tgt,) + FALLBACK_TARGETS + REHANDLE_TARGETS):
+            if t2 != tgt and fit.out_of_time():
+                break
+            f2 = fit.fit(ac, plan["loads"], rank, target_pct=t2, late_policy="door" if policy == "door" else "balance",
+                         rehandle=True)
+            r2 = plan_order(ac, plan, f2["placed"], rehandle=True)
+            more = [i for i in walled if i in f2["placed"]]
+            if more and r2.get("rehandle") and not r2["problems"]:
+                offer = {"loads": more, "aboard": r2["rehandle"], "minutes": REHANDLE_MIN * len(r2["rehandle"])}
+                if plan.get("rehandle_ok"):
+                    f, r = f2, r2
+                break
     r["placed"] = {i: {"positions": c["positions"], "deck": c["deck"], "arm": round(c["arm"], 1), "doors": c["doors"],
                        "per_pos_kg": round(c["per_pos_kg"]), "cells": [list(x) for x in c["cells"]]}
                    for i, c in f["placed"].items()}
@@ -419,6 +441,7 @@ def check_plan(ac, plan):
 
 
 FALLBACK_TARGETS = (22.0, 20.0, 26.0)
+REHANDLE_TARGETS = (28.0, 30.0)       # (a rehandling offer may need the new cargo further aft)
 
 
 def fill_general(ac, plan, fill_loads):
