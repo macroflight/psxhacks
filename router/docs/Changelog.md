@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **frankencargo's messages go only where they're needed.** The new
+  psxhacks addon frankencargo keeps the frankencargo instances of a shared
+  cockpit in step over `addon=FRANKENCARGO` messages (the active one's
+  whole Trip every minute, its changes up to once a second). The router
+  passes them only to the other routers, to frankencargo and to
+  frankenpush, not to every client.
+
 ## 1.44.0 (2026-11-24)
 
 - **FrankenWeather's messages also go to FrankenPush**, which puts the

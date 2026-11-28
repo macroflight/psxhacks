@@ -5361,6 +5361,9 @@ class Frankenrouter():  # pylint: disable=too-many-instance-attributes,too-many-
         elif code == RulesCode.ADDON_FORWARDED_KNOWN:
             self.logger.debug("Known addon message from %s forwarded: %s",
                               sender_hr, line)
+        elif code == RulesCode.FRANKENCARGO_FILTERED:
+            self.logger.debug("FRANKENCARGO addon message from %s filtered: %s",
+                              sender_hr, line[:200])
         elif code == RulesCode.FRANKENWEATHER_FILTERED:
             self.logger.debug("FRANKENWEATHER addon message from %s filtered: %s",
                               sender_hr, line)

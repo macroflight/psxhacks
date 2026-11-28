@@ -229,6 +229,13 @@ _FRANKENWEATHER_CLIENT_ID = 'WEATHER'
 # Clients that also get every FRANKENWEATHER message (frankenpush puts the weather into
 # its Flight Centre upload)
 _FRANKENWEATHER_ALSO_TO_IDS = ('PUSH',)
+# frankencargo (psxhacks' cargo loading) talks to the other frankencargo instances of a shared
+# cockpit over addon=FRANKENCARGO messages: a HELLO a minute each, the active one's whole Trip a
+# minute (often tens of KB) and its changes up to once a second. Only frankenrouters (to pass it
+# on), frankencargo itself (client_provided_id FRANKENCARGO) and frankenpush (it refuses Flight
+# Centre's cargo while it hears a frankencargo) need them.
+_FRANKENCARGO_CLIENT_ID = 'FRANKENCARGO'
+_FRANKENCARGO_ALSO_TO_IDS = ('PUSH',)
 
 # How long a pure-START-non-ECON value from upstream is treated as the
 # private response to a "start" command, rather than an unsolicited
@@ -285,12 +292,14 @@ class RulesAction(enum.Enum):
 
     Send the message to the sender (used for e.g FRDP PONG)
 
-    - 'frankenweather_forward': True
+    - 'frankenweather_forward': client_provided_id
 
     Send only to frankenrouters (upstream and downstream), plus any
-    downstream client identifying itself as FrankenWeather (see
-    _FRANKENWEATHER_CLIENT_ID) so cross-instance conflict detection keeps
-    working. Upstream is only sent to if it is itself a frankenrouter.
+    downstream client identifying itself with this client_provided_id:
+    FrankenWeather (_FRANKENWEATHER_CLIENT_ID) so cross-instance conflict
+    detection keeps working, frankencargo (_FRANKENCARGO_CLIENT_ID) for its
+    shared-cockpit traffic. Upstream is only sent to if it is itself a
+    frankenrouter.
 
     - 'frankenrouters_only': True
 
@@ -375,6 +384,7 @@ class RulesCode(enum.Enum):
     ADDON_FORWARDED = enum.auto()
     ADDON_FORWARDED_KNOWN = enum.auto()
     FRANKENWEATHER_FILTERED = enum.auto()
+    FRANKENCARGO_FILTERED = enum.auto()
     GROUND_HANDLING_FILTERED = enum.auto()
     VPILOT_STATUS = enum.auto()
     AGAIN = enum.auto()
@@ -1214,6 +1224,15 @@ class Rules():  # pylint: disable=too-many-public-methods
             message=f"Unsupported FRDP message type {message_type}: {self.line}"
         )
 
+    def handle_addon_frankencargo(self):
+        """Handle an addon=FRANKENCARGO message (see handle_addon())."""
+        if not self.allow_write():
+            return self.myreturn(RulesAction.DROP, RulesCode.NOWRITE)
+        return self.myreturn(
+            RulesAction.FILTER, RulesCode.FRANKENCARGO_FILTERED,
+            extra_data={'frankenweather_forward': _FRANKENCARGO_CLIENT_ID,
+                        'forward_ids': _FRANKENCARGO_ALSO_TO_IDS})
+
     def handle_addon(self, rest):  # pylint: disable=too-many-return-statements,too-many-branches
         """Handle an addon= message."""
         try:
@@ -1258,6 +1277,12 @@ class Rules():  # pylint: disable=too-many-public-methods
         # a conflicting duplicate instance on the network (see
         # frankenweather.py's _note_conflict()). Restrict it accordingly
         # instead of broadcasting it to every client.
+        # FRANKENCARGO (frankencargo's shared-cockpit traffic, see _FRANKENCARGO_CLIENT_ID): to
+        # frankenrouters, frankencargo and frankenpush only -- the same delivery as
+        # FRANKENWEATHER's (frankenweather_forward names the client id to include).
+        if addon == 'FRANKENCARGO':
+            return self.handle_addon_frankencargo()
+
         if addon == 'FRANKENWEATHER':
             if not self.allow_write():
                 return self.myreturn(RulesAction.DROP, RulesCode.NOWRITE)
@@ -3380,6 +3405,15 @@ class TestRules(unittest.TestCase):  # pylint: disable=too-many-public-methods
         self.assertEqual(code, RulesCode.FRANKENWEATHER_FILTERED)
         self.assertEqual(extra_data, {'frankenweather_forward': 'WEATHER',
                                       'forward_ids': ('PUSH',)})
+
+        # FRANKENCARGO: frankenrouters, frankencargo and frankenpush, from either direction
+        for sender in (testpeer, router.upstream):
+            (action, code, _, extra_data) = rules.route(
+                "addon=FRANKENCARGO:00000000-0000-4000-8000-000000000001:HELLO:j{}", sender)
+            self.assertEqual(action, RulesAction.FILTER)
+            self.assertEqual(code, RulesCode.FRANKENCARGO_FILTERED)
+            self.assertEqual(extra_data, {'frankenweather_forward': 'FRANKENCARGO',
+                                          'forward_ids': ('PUSH',)})
 
         # Same filtering applies regardless of sender direction or message
         # subtype (STATE/TURBSTATE/WINDSTATE all use the same addon name).
