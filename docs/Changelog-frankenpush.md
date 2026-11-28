@@ -1,6 +1,6 @@
 # frankenpush changelog
 
-## Unreleased
+## 1.10.0 (2026-11-28)
 
 - **Flight Centre's cargo loading is refused while frankencargo runs.**
   When frankenpush hears the new psxhacks addon frankencargo on the network,

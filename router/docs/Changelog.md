@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.45.0 (2026-11-28)
 
 - **frankencargo's messages go only where they're needed.** The new
   psxhacks addon frankencargo keeps the frankencargo instances of a shared

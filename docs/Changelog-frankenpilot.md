@@ -1,6 +1,6 @@
 # frankenpilot changelog
 
-## Unreleased
+## 0.4.2 (2026-11-28)
 
 - **Fix: engine anti-ice stayed on long after the cloud in the climb.**
   Anti-ice goes back to AUTO a while after leaving cloud: 2 minutes plus
