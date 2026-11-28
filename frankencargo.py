@@ -459,7 +459,8 @@ class App:  # pylint: disable=too-many-instance-attributes
             res = await asyncio.wait_for(self.node.forward(action), cluster.ACTION_TIMEOUT_S)
         except asyncio.TimeoutError as e:
             self.node.waiting.pop(action["id"], None)
-            raise web.HTTPGatewayTimeout(text="The active frankencargo didn't answer.") from e
+            raise web.HTTPGatewayTimeout(
+                text="The active frankencargo didn't answer within 3 minutes.") from e
         if not res.get("ok"):
             raise web.HTTPConflict(text=res.get("error") or "The active frankencargo refused it.")
         if "location" in res:
