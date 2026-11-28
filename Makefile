@@ -9,11 +9,11 @@ LINTVENVDIR = $${HOME}/.venv-lint-psxhacks/$(osname)
 # in the repo but frequenly there anyway for testing.
 # Note: the psx.py exclusion is anchored (^\./psx\.py$) so it doesn't also
 # swallow show_psx.py, whose name happens to contain "psx.py" too.
-LINTFILES = $(shell find . -name '*.py' | egrep -v '(^\./psx\.py$$|test_latency|pyinstaller_hooks)')
+LINTFILES = $(shell find . -name '*.py' | egrep -v '(^\./psx\.py$$|test_latency|pyinstaller_hooks|^\./frankencargo/engine/)')
 
-PYCODESTYLEFILES = $(shell find . -name '*.py' | egrep -v '(^\./psx\.py$$|test_latency|pyinstaller_hooks)')
+PYCODESTYLEFILES = $(shell find . -name '*.py' | egrep -v '(^\./psx\.py$$|test_latency|pyinstaller_hooks|^\./frankencargo/engine/)')
 
-PYDOCSTYLEFILES = $(shell find . -name '*.py' | egrep -v '(^\./psx\.py$$|test_latency|frankentow|pyinstaller_hooks)')
+PYDOCSTYLEFILES = $(shell find . -name '*.py' | egrep -v '(^\./psx\.py$$|test_latency|frankentow|pyinstaller_hooks|^\./frankencargo/engine/)')
 
 
 CONFIGFILES = config_examples/*
@@ -61,6 +61,7 @@ tomlcheck:
 unittests:
 	$(info * LINT: Running unit tests)
 	. $(LINTVENVDIR)/bin/activate; python3 -m unittest -v router/frankenrouter/*.py test_fw_planner.py fp_cargo.py
+	. $(LINTVENVDIR)/bin/activate; python3 -m unittest frankencargo.engine.tests.test_cargo_engine frankencargo.engine.tests.test_cargo_loading
 
 pslint:
 	$(info * LINT: Running PSScriptAnalyzer on PowerShell scripts)

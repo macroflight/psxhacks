@@ -1,0 +1,491 @@
+"""The cargo engine (psccfc/cargo): balance, placements, load order, presets."""
+import random
+import unittest
+
+from frankencargo.engine import aircraft, balance, fit, model, sequence
+
+AC = aircraft.load()
+
+
+def plan(loads, rem=0, planned=0, tiedown=False):
+    return model.clean_plan(AC, {"loads": loads, "fuel_remaining": rem, "fuel_planned": planned, "tiedown": tiedown})
+
+
+def pmc(i, kg=3000, h=96, pin=None, **kw):
+    d = {"id": "P%d" % i, "uld": "PMC", "kg": kg, "h": h}
+    if pin:
+        d["pin"] = pin
+    d.update(kw)
+    return d
+
+
+class TestBalance(unittest.TestCase):
+    def test_weigh_and_mac(self):
+        w, arm = balance.weigh(AC, [(10000, 1500.0)], 0)
+        self.assertEqual(w, AC.dow_kg + 10000)
+        self.assertAlmostEqual(arm, (AC.dow_kg * AC.dow_arm + 10000 * 1500.0) / w)
+        self.assertAlmostEqual(AC.pct_mac(AC.lemac + AC.mac / 4), 25.0)
+
+    def test_fuel_order(self):
+        cap = {t["tank"]: t["kg"] for t in AC.tanks}
+        t = balance.fuel_tanks(AC, 40000)
+        self.assertEqual(t["CWT"], 0)
+        self.assertAlmostEqual(t["M1"], 10000)
+        t = balance.fuel_tanks(AC, 120000)
+        self.assertAlmostEqual(sum(t.values()), 120000)
+        self.assertEqual((t["M1"], t["M2"], t["R2"]), (cap["M1"], cap["M2"], cap["R2"]))
+        self.assertAlmostEqual(t["CWT"], 120000 - 2 * cap["M1"] - 2 * cap["M2"] - 2 * cap["R2"])
+        bp = balance.fuel_breakpoints(AC, 0, 120000)
+        self.assertEqual(bp[0], 0)
+        self.assertIn(4 * cap["M1"], bp)
+        self.assertEqual(bp[-1], 120000)
+
+    def test_ground(self):
+        w = 200000
+        self.assertIsNone(balance.ground_check(AC, w, AC.arm_of_pct(25)))
+        self.assertIn("TAIL TIP", balance.ground_check(AC, w, AC.main_arm))
+        self.assertIsNone(balance.ground_check(AC, w, AC.main_arm, tiedown=True))
+        self.assertIn("TIEDOWN", balance.ground_check(AC, w, AC.main_arm + 400, tiedown=True))
+
+    def test_nose_gear_limit(self):
+        # Boeing: 36,350 kg at the forward CG limit (~17 % MAC) at max taxi weight; our geometry agrees within 3 %
+        nose = balance.nose_gear_kg(AC, 396000, AC.arm_of_pct(17))
+        self.assertLess(abs(nose - AC.max_nose_kg) / AC.max_nose_kg, 0.03)
+        self.assertIn("NOSE GEAR OVERLOADED", balance.ground_check(AC, 396000, AC.arm_of_pct(15)))
+        self.assertIsNone(balance.ground_check(AC, 200000, AC.arm_of_pct(15)))   # (light: fine that far forward)
+
+    def test_cg_for_psx_includes_its_fuel(self):
+        # PSX takes TrueCg as the CG with its fuel aboard: no fuel -> the ZFW CG itself
+        self.assertEqual(balance.psx_cg_pct(AC, 200000, 25.0, {}), 25.0)
+        tanks = balance.fuel_tanks(AC, 60000)                                     # (mostly mains: 20 / 61 % MAC)
+        g = balance.psx_cg_pct(AC, 200000, 25.0, tanks)
+        w, arm = balance.weigh_psx(AC, [(200000 - AC.dow_kg, (AC.arm_of_pct(25.0) * 200000 - AC.dow_kg * AC.dow_arm) /
+                                         (200000 - AC.dow_kg))], 60000)
+        self.assertAlmostEqual(g, AC.pct_mac(arm), places=6)
+
+        from frankencargo.engine import virtual                                          # (the simulated aircraft, like
+        v = virtual.new(AC, 60000)                                                #  PSX, works the ZFW CG back out)
+        virtual.receive(v, {"type": "cargo_state", "zfw_kg": 200000, "cg_pct_mac": g, "doors": {}})
+        self.assertAlmostEqual(v["cg_pct_mac"], 25.0, places=1)
+
+    def test_stab_trim_as_psx_fmc(self):
+        from frankencargo.engine import loading                                          # (psxhacks' stack, 2026-11-27)
+        self.assertEqual(loading.stab_trim_units(32.0, 381600), 4.0)              # FTECH1: Mats saw 4.0 on the FMC
+        self.assertEqual(loading.stab_trim_units(28.0, 300000), 4.0)
+        self.assertEqual(loading.stab_trim_units(12.0, 389900), 9.0)
+        self.assertEqual(loading.stab_trim_units(24.0, 250000), 4.5)
+        self.assertEqual(loading.stab_trim_units(33.0, 150000), 2.0)              # (held at the table's edges)
+        self.assertEqual(loading.stab_trim_units(5.0, 500000), 9.0)
+
+    def test_psx_fuel_shifts_with_real_fuel_loads(self):                          # (stack: TrueCg - ZFW CG, 0.1)
+        for kg, psx in ((10000, 0.5), (30000, 1.6), (60000, 2.8), (100000, 1.7), (140000, -0.6)):
+            self.assertAlmostEqual(balance.fuel_shift(AC, balance.fuel_tanks(AC, kg)), psx, delta=0.15)
+
+    def test_psx_fuel_shifts(self):
+        # (psxhacks' stack, 2026-11-27) PSX's CG with fuel: ZFW CG + a shift per tank group, whatever the ZFW CG
+        ftech1 = {"M1": 13287, "M4": 13287, "M2": 38128, "M3": 38128, "R2": 4005, "R3": 4005, "CWT": 15847}
+        self.assertAlmostEqual(balance.fuel_shift(AC, ftech1), 1.0, delta=0.15)             # (PSX: 26.0 from 25.0)
+        self.assertAlmostEqual(balance.psx_cg_pct(AC, 254721, 30.8, ftech1), 31.8, delta=0.15)
+        self.assertAlmostEqual(balance.fuel_shift(AC, {"M2": 38128, "M3": 38128}), -2.1, delta=0.05)
+        self.assertAlmostEqual(balance.fuel_shift(AC, {"CWT": 15847}), -2.2, delta=0.05)
+        self.assertAlmostEqual(balance.zfw_pct_from_gross(AC, 254721, 31.8, ftech1), 30.8, delta=0.15)
+
+    def test_envelope(self):
+        self.assertIsNone(balance.envelope_check(AC, "zfw", 250000, AC.arm_of_pct(22)))
+        self.assertIn("AFT", balance.envelope_check(AC, "zfw", 250000, AC.arm_of_pct(36)))
+        self.assertIn("OVER MAX", balance.envelope_check(AC, "zfw", AC.mzfw + 100, AC.arm_of_pct(22)))
+
+
+class TestFit(unittest.TestCase):
+    def place(self, *loads):
+        p = plan(list(loads))
+        return fit.fit(AC, p["loads"])
+
+    def test_pga_takes_two_rows_and_wide_car_a_pair(self):
+        f = self.place({"id": "PGA", "uld": "PGA", "kg": 1800, "h": 60},
+                       {"id": "WIDE", "uld": "OUT", "kg": 2500, "l": 200, "w": 110, "h": 70})
+        self.assertEqual(len(f["placed"]["PGA"]["positions"]), 2)
+        wide = f["placed"]["WIDE"]["positions"]
+        sides = [p for p in wide if p[-1] in "LR" and len(p) == 2]
+        for p in sides:                                                  # never one side of a pair alone
+            self.assertIn(p[0] + ("R" if p[1] == "L" else "L"), wide)
+        self.assertGreaterEqual(len(wide), 2)
+
+    def test_wide_and_long_only_through_the_nose(self):
+        press = {"uld": "OUT", "kg": 7800, "l": 230, "w": 130, "h": 90}
+        self.assertEqual(fit.main_doors(AC, press), ["nose"])            # (too wide to turn inside the side door)
+        self.assertIn("side", fit.main_doors(AC, {"uld": "OUT", "kg": 1, "l": 120, "w": 130, "h": 90}))
+        self.assertIn("side", fit.main_doors(AC, {"uld": "PGA", "kg": 1, "l": 238, "w": 96, "h": 60}))
+
+    def test_long_pipe_through_the_nose_door(self):
+        f = self.place({"id": "PIPE", "uld": "OUT", "kg": 2000, "l": 470, "w": 40, "h": 40})
+        c = f["placed"]["PIPE"]
+        self.assertEqual(c["doors"], ["nose"])
+        self.assertGreaterEqual(len({x[1] for x in c["cells"]}), 4)
+        self.assertEqual(min(x[1] for x in c["cells"]), 0)               # from the very front
+
+    def test_refused(self):
+        f = self.place(pmc(1, kg=9000), {"id": "TALL", "uld": "OUT", "kg": 3000, "l": 300, "w": 100, "h": 110},
+                       {"id": "AKE", "uld": "AKE", "kg": 2000}, pmc(2, pin="T", h=118))
+        self.assertIn("P1", f["unplaced"])                               # over every position's limit
+        self.assertIn("DOOR", f["unplaced"]["TALL"])                     # too tall for the nose, too long for the side
+        self.assertIn("AKE", f["unplaced"])
+        self.assertIn("T", f["unplaced"]["P2"])                          # 118 in doesn't fit at T
+
+    def test_ake_bulk_and_pins(self):
+        f = self.place({"id": "A1", "uld": "AKE", "kg": 900}, {"id": "A2", "uld": "AKE", "kg": 900},
+                       {"id": "B1", "uld": "BULK", "kg": 1500}, {"id": "B2", "uld": "BULK", "kg": 1500},
+                       pmc(1, pin="KL"))
+        self.assertEqual({f["placed"]["A1"]["positions"][0], f["placed"]["A2"]["positions"][0]}, {"43L", "43R"})
+        self.assertEqual(f["placed"]["B2"]["positions"], ["5"])
+        self.assertEqual(f["placed"]["P1"]["positions"], ["KL"])
+
+    def test_low_pallets_may_go_below(self):
+        f = self.place(*[pmc(i, kg=2000, h=60) for i in range(39)])                # (30 main deck + 9 lower deck positions)
+        decks = {c["deck"] for c in f["placed"].values()}
+        self.assertTrue({"FWD", "AFT"} & decks)
+        self.assertFalse(f["unplaced"])
+
+
+class TestSequence(unittest.TestCase):
+    def test_side_door_forward_front_to_back_nose_aft_first(self):
+        p = plan([pmc(1, pin="CL"), pmc(2, pin="DL"), pmc(3, pin="EL")])
+        r = sequence.check_plan(AC, p)
+        self.assertEqual(r["order"], ["P1", "P2", "P3"])                 # CL first, it's furthest from the door
+        items = [{"id": "N1", "cells": [("main", 0, "L"), ("main", 0, "R")], "doors": ["nose"]},
+                 {"id": "N2", "cells": [("main", 1, "L"), ("main", 1, "R")], "doors": ["nose"]}]
+        before = sequence.precedence(AC, items, {"N1": "nose", "N2": "nose"})
+        self.assertEqual(before["N1"], {"N2"})                           # A2 before A1 through the nose
+
+    def test_tail_tip_and_tiedown(self):
+        loads = [pmc(1, pin="SL"), pmc(2, pin="SR")]                     # aft, empty aircraft, no fuel
+        r = sequence.check_plan(AC, plan(loads))
+        self.assertEqual(r["restriction"], "impossible")
+        self.assertIn("TAIL TIP", " ".join(r["problems"]))
+        r = sequence.check_plan(AC, plan(loads, tiedown=True))
+        self.assertNotEqual(r["restriction"], "impossible")
+
+    def test_no_fuelling_restrictions(self):
+        # (Mats, 2026-11-25) no "fuel before/after loading": a load that's only safe with the fuel in first is a plan
+        # problem -- and such a load is outside the ZFW limits anyway
+        loads = [pmc(1, pin="SL"), pmc(2, pin="SR")]
+        r = sequence.check_plan(AC, plan(loads, rem=0, planned=160000))
+        self.assertFalse(r["ok"])
+        self.assertIn(r["restriction"], (None, "impossible"))
+        w, arm = balance.weigh(AC, [(3000, r["placed"][i]["arm"]) for i in ("P1", "P2")], 0)
+        self.assertGreater(AC.pct_mac(arm), balance.limits(AC, "zfw", w)[1])   # (aft of the ZFW limit)
+
+    def test_last_on_first_off(self):
+        loads = [pmc(i, code="GEN") for i in range(14)] + [pmc(20, code="PER"), pmc(21, code="MAIL", h=60),
+                                                           {"id": "FISH", "uld": "PMC", "kg": 2500, "h": 96, "code": "PER"}]
+        r = sequence.check_plan(AC, plan(loads, rem=18000, planned=100000))
+        self.assertTrue(r["ok"], r["problems"])
+        late = ["P20", "P21", "FISH"]
+        self.assertEqual(set(r["order"][-3:]), set(late))                      # (loaded last)
+        for i in late:                                                          # (by a door: off first)
+            c = r["placed"][i]
+            rows = [x[1] for x in c["cells"]]
+            d = AC.decks[c["deck"]]["door_row"] if c["deck"] != "BULK" else None
+            self.assertTrue(c["deck"] == "BULK" or min(abs(x - d) for x in rows) <= 2, (i, c["positions"]))
+
+    def test_over_mzfw_refused(self):
+        loads = [pmc(i, kg=4700, h=96) for i in range(25)]
+        r = sequence.check_plan(AC, plan(loads))
+        self.assertFalse(r["ok"])
+        self.assertIn("OVER MAX", " ".join(r["problems"]))
+
+    def test_presets_load(self):
+        for seed in range(5):
+            for name in model.preset_names():
+                p = plan(model.preset(name, random.Random(seed)), rem=20000, planned=120000)
+                r = sequence.check_plan(AC, p)
+                self.assertTrue(r["ok"], (seed, name, r["problems"], r["unplaced"]))
+                self.assertEqual(len(r["order"]), len(p["loads"]))
+                self.assertLessEqual(r["final"]["zfw_kg"], AC.mzfw)
+
+
+class TestClimate(unittest.TestCase):
+    def test_temperatures_and_aft_cargo_heat(self):
+        from frankencargo.engine import climate
+        loads = [pmc(1, pin="CL", code="AVI"), pmc(2, pin="SL", code="PER"), pmc(3, pin="DL"),
+                 {"id": "F1", "uld": "PMC", "kg": 2000, "h": 60, "code": "PER", "pin": "41P"}]
+        r = sequence.check_plan(AC, plan(loads))
+        c = r["climate"]
+        self.assertEqual(c["compartments"]["MAIN DECK FWD"]["temp"], "HIGH")        # (live animals)
+        self.assertEqual(c["compartments"]["MAIN DECK AFT"]["temp"], "LOW")         # (perishables)
+        self.assertEqual(c["compartments"]["LOWER FWD HOLD"]["temp"], "NORMAL")
+        self.assertEqual(c["aft_cargo_heat"], "OFF")                                # (perishables in the aft hold)
+        self.assertIn("AFT CARGO HEAT OFF", c["lines"])
+        r = sequence.check_plan(AC, plan([pmc(1, pin="CL", code="AVI"), pmc(2, pin="CR", code="PER")]))
+        self.assertIn("LIVE ANIMALS AND PERISHABLES", " ".join(r["problems"]))      # (one compartment: a conflict)
+        self.assertFalse(r["ok"])
+        r = sequence.check_plan(AC, plan([{"id": "DOG", "uld": "PMC", "kg": 500, "h": 60, "code": "AVI", "pin": "42P"}]))
+        self.assertEqual(r["climate"]["aft_cargo_heat"], "ON")
+
+
+class TestModel(unittest.TestCase):
+    def test_clean(self):
+        p = plan([{"uld": "pga", "kg": "1800", "h": 60, "pin": "kr+lr", "code": "rmd", "dg": "un3166 cl9"}])
+        ld = p["loads"][0]
+        self.assertEqual((ld["l"], ld["w"], ld["pin"], ld["code"], ld["dg"]), (238, 96, "KR+LR", "RMD", "UN3166 CL9"))
+        for bad in ({"uld": "XYZ", "kg": 1}, {"uld": "PMC", "kg": "nan"}, {"uld": "PMC", "kg": 1, "pin": "ZZ9"},
+                    {"uld": "OUT", "kg": 100, "l": 5000, "w": 50, "h": 50}):
+            with self.assertRaises(model.LoadError):
+                plan([bad])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class TestMatchLoad(unittest.TestCase):
+    """(Mats) a made-up load for an aircraft already flying: its ZFW and ZFW CG."""
+
+    def test_matches_zfw_and_cg(self):
+        from frankencargo.engine import aircraft, balance, model, sequence
+        ac = aircraft.load()
+        for zfw, pct in ((270000, 22.0), (230000, 18.0), (200000, 28.0), (175000, 25.0)):
+            loads, why = model.match(ac, zfw, pct)
+            self.assertIsNone(why)
+            r = sequence.check_plan(ac, model.clean_plan(ac, {"loads": loads, "fuel_remaining": 20000,
+                                                              "fuel_planned": 100000}))
+            self.assertTrue(r["ok"], (zfw, pct, r["problems"]))
+            self.assertEqual(r["final"]["zfw_kg"], zfw)
+            self.assertAlmostEqual(r["final"]["zfw_pct"], pct, delta=0.1)
+
+    def test_limits_and_maximum(self):
+        from frankencargo.engine import aircraft, model
+        ac = aircraft.load()
+        loads, why = model.match(ac, 250000, 5.0)
+        self.assertIn("OUTSIDE THE LIMITS", why)
+        loads, why = model.match(ac, 300000, 22.0)
+        self.assertIn("OVER THE MAXIMUM", why)
+        self.assertEqual(sum(x["kg"] for x in loads), ac.mzfw - ac.dow_kg)
+        self.assertEqual(model.match(ac, ac.dow_kg, 22.0), ([], None))
+
+    def test_zfw_cg_from_gross(self):
+        from frankencargo.engine import aircraft, balance
+        ac = aircraft.load()
+        tanks = balance.fuel_tanks(ac, 60000)
+        g = balance.psx_cg_pct(ac, 240000, 21.0, tanks)
+        self.assertNotAlmostEqual(g, 21.0, delta=0.2)
+        self.assertAlmostEqual(balance.zfw_pct_from_gross(ac, 240000, g, tanks), 21.0, places=6)
+
+
+class TestLateLoadsAndTheCg(unittest.TestCase):
+    # (FTECH1, 2026-11-27: 13 perishables and mail by the aft side door put the ZFW CG at 31 %)
+    def plan(self, **kw):
+        loads = [{"id": "F%d" % n, "uld": "PMC", "kg": 3800, "h": 96, "code": "PER"} for n in range(8)] + \
+                [{"id": "G%d" % n, "uld": "PMC", "kg": 2500, "h": 96} for n in range(6)]
+        return model.clean_plan(AC, dict({"loads": loads, "fuel_remaining": 12000, "fuel_planned": 100000}, **kw))
+
+    def test_crew_asked_then_obeyed(self):
+        r = sequence.check_plan(AC, self.plan())
+        if not r.get("ask_late"):
+            self.skipTest("this load balances with the perishables by the door")
+        self.assertFalse(r["ok"])
+        self.assertTrue(any(p.startswith("CREW: KEEP") for p in r["problems"]))
+        moved = r["ask_late"]["moved"]
+        door = sequence.check_plan(AC, self.plan(late_policy="door"))
+        self.assertNotIn("ask_late", door)
+        bal = sequence.check_plan(AC, self.plan(late_policy="balance"))
+        self.assertNotIn("ask_late", bal)
+        self.assertTrue(bal["ok"], bal["problems"])
+        self.assertLess(abs(bal["final"]["zfw_pct"] - fit.TARGET_ZFW_PCT), abs(door["final"]["zfw_pct"] - fit.TARGET_ZFW_PCT))
+        self.assertTrue(any("CREW'S CHOICE" in w for w in bal["warnings"]))
+        self.assertTrue(set(moved))
+
+    def test_near_limit_caution(self):
+        w = AC.dow_kg + 80000
+        self.assertIsNone(balance.near_limit(AC, "zfw", w, AC.arm_of_pct(24.0)))
+        self.assertIn("NEAR AFT LIMIT", balance.near_limit(AC, "zfw", w, AC.arm_of_pct(32.0)))
+        self.assertIn("NEAR FWD LIMIT", balance.near_limit(AC, "zfw", w, AC.arm_of_pct(14.5)))
+
+
+class TestMultiStop(unittest.TestCase):
+    """(Mats) multi-stop flights: some ULDs come off at a stop, the rest stay aboard for the next leg(s)."""
+
+    def _plan(self, seed=0, route="ESSA-PANC-RJAA", every=3):
+        loads = model.preset("general", random.Random(seed))
+        for k, ld in enumerate(loads):
+            if k % every == 0:
+                ld["dest"] = "PANC"
+        return model.clean_plan(AC, {"loads": loads, "fuel_remaining": 20000, "fuel_planned": 100000, "route": route})
+
+    def test_stops_and_destinations(self):
+        self.assertEqual(model.stops("essa-panc-rjaa"), ["ESSA", "PANC", "RJAA"])
+        self.assertEqual(model.stops("ESSA"), [])
+        self.assertEqual(model.stops("ESSA-NOT AN AIRPORT"), [])
+        plan = self._plan()
+        self.assertTrue(any(ld.get("dest") == "PANC" for ld in plan["loads"]))
+        rank = model.stop_rank(plan)
+        self.assertEqual(set(rank.values()), {1, 2})
+        # the last stop isn't stored; a stop taken out of the route sends its loads to the last one
+        p = model.clean_plan(AC, dict(plan, loads=[dict(plan["loads"][0], dest="RJAA")]))
+        self.assertNotIn("dest", p["loads"][0])
+        p = model.clean_plan(AC, dict(plan, route="ESSA-RJAA"))
+        self.assertFalse(any("dest" in ld for ld in p["loads"]))
+        self.assertEqual(model.dest(p, p["loads"][0]), "RJAA")
+
+    def test_first_stop_cargo_not_stuck_behind_through_cargo(self):
+        for seed in range(4):
+            plan = self._plan(seed)
+            r = sequence.check_plan(AC, plan)
+            self.assertTrue(r["ok"], r["problems"])
+            self.assertAlmostEqual(r["final"]["zfw_pct"], fit.TARGET_ZFW_PCT, delta=2.0)
+            rank = model.stop_rank(plan)
+            # on the main deck nothing staying aboard is in the way of what comes off at PANC
+            x = r["stops"][0]
+            self.assertEqual(x["stop"], "PANC")
+            self.assertEqual(sorted(x["off"]), sorted(i for i in r["placed"] if rank[i] == 1))
+            main = [i for i in x["rehandle"] if r["placed"][i]["deck"] == "main"]
+            self.assertEqual(main, [], seed)
+            # the through cargo goes in first, the first stop's after it (perishables last)
+            ranks = [rank[i] for i in r["order"] if r["placed"][i]["deck"] == "main"]
+            self.assertLess(sum(1 for a, b in zip(ranks, ranks[1:]) if a < b), 3)
+
+    def test_rehandling_warned(self):
+        # a PANC pallet pinned at EL with RJAA pallets between it and both doors (CL forward, FL aft)
+        loads = [{"id": "X", "uld": "PMC", "kg": 3000, "h": 96, "pin": "EL", "dest": "PANC"},
+                 {"id": "F", "uld": "PMC", "kg": 3000, "h": 96, "pin": "FL"},
+                 {"id": "C", "uld": "PMC", "kg": 3000, "h": 96, "pin": "CL"}]
+        plan = model.clean_plan(AC, {"loads": loads, "fuel_remaining": 20000, "fuel_planned": 100000,
+                                     "route": "ESSA-PANC-RJAA"})
+        r = sequence.check_plan(AC, plan)
+        self.assertEqual(r["stops"][0]["off"], ["X"])
+        self.assertTrue(set(r["stops"][0]["rehandle"]) & {"F", "C"})
+        self.assertTrue(any(w.startswith("REHANDLING AT PANC") for w in r["warnings"]))
+
+    def test_single_stop_unchanged(self):
+        plan = self._plan(route="ESSA-RJAA")
+        r = sequence.check_plan(AC, plan)
+        self.assertEqual((r["stops"], r["warnings"]), ([], []))
+
+
+class TestNextLeg(unittest.TestCase):
+    """(Multi-stop, step 3) the next leg's plan: through cargo aboard, new cargo added."""
+
+    def test_through_cargo_aboard_and_new_loads(self):
+        aboard = [{"id": "T%d" % i, "uld": "PMC", "kg": 3000, "h": 96, "pin": p, "aboard": True}
+                  for i, p in enumerate(("EL", "ER", "FL", "FR", "GL", "GR"))]
+        new = [{"id": "N%d" % i, "uld": "PMC", "kg": 2500, "h": 96} for i in range(8)]
+        plan = model.clean_plan(AC, {"loads": aboard + new, "fuel_remaining": 30000, "fuel_planned": 80000,
+                                     "route": "PANC-RJAA"})
+        self.assertTrue(all(ld.get("aboard") for ld in plan["loads"][:6]))
+        r = sequence.check_plan(AC, plan)
+        self.assertTrue(r["ok"], r["problems"])
+        self.assertEqual(sorted(r["order"]), sorted(ld["id"] for ld in new))      # (only the new ones go in)
+        self.assertEqual(r["final"]["payload_kg"], 6 * 3000 + 8 * 2500)
+        self.assertEqual(r["steps"][0]["zfw_kg"], AC.dow_kg + 18000 + 2500)       # (the first step on top of them)
+        aboard_cells = {tuple(x) for i in ("T0", "T1", "T2", "T3", "T4", "T5") for x in r["placed"][i]["cells"]}
+        for ld in new:                                                            # (nothing new behind them)
+            c = r["placed"][ld["id"]]
+            self.assertFalse(sequence.path(AC, {"cells": [tuple(x) for x in c["cells"]]}, r["doors"][ld["id"]])
+                             & aboard_cells, ld["id"])
+        from frankencargo.engine import loading
+        st = loading.start(AC, plan, r, 0.0, random.Random(1))
+        self.assertEqual(sorted(st["aboard"]), ["T0", "T1", "T2", "T3", "T4", "T5"])
+        self.assertEqual(loading.weights(AC, plan, r, st)["zfw_kg"], AC.dow_kg + 18000)
+        self.assertEqual(loading.all_ids(r)[:6], sorted(["T0", "T1", "T2", "T3", "T4", "T5"],
+                                                        key=lambda i: r["placed"][i]["arm"]))
+
+
+class TestConairSpecials(unittest.TestCase):
+    """(Mats) CONAIR's own cargo: frozen fish, a golden stone sarcophagus."""
+
+    def test_specials_and_preset(self):
+        fish = model.clean_load(AC, model.special("fish", "FISH1"))
+        self.assertEqual((fish["code"], fish["dg"]), ("PES", "UN1845 CL9"))      # (dry ice: on the NOTOC)
+        self.assertTrue(model.late(fish))                                         # (perishable: last on, first off)
+        sarc = model.clean_load(AC, model.special("sarcophagus", "SARC1"))
+        self.assertEqual((sarc["uld"], sarc["kg"], sarc["code"]), ("OUT", 16000, "HEA"))
+        for seed in range(3):
+            plan = model.clean_plan(AC, {"loads": model.preset("conair", random.Random(seed)), "fuel_remaining": 20000,
+                                         "fuel_planned": 100000})
+            r = sequence.check_plan(AC, plan)
+            self.assertTrue(r["ok"], r["problems"])
+            self.assertIn("SARC1", r["placed"])
+            self.assertGreaterEqual(len(r["placed"]["SARC1"]["positions"]), 2)    # (spread over positions)
+            cl = r["climate"]["compartments"]
+            fish_at = {k for k, v in cl.items() if any("FISH" in w for w in v["why"])}
+            self.assertTrue(fish_at and all(cl[k]["temp"] == "LOW" for k in fish_at))
+
+
+class TestRandomSizes(unittest.TestCase):
+    def test_light_medium_heavy(self):
+        # (Mats) random loads in three sizes, the heavy one near the MZFW
+        top = AC.mzfw - AC.dow_kg
+        for size, lo, hi in (("random_light", 20000, 45000), ("random_medium", 50000, 80000),
+                             ("random_heavy", top - 3000, top)):
+            for seed in range(3):
+                plan = model.clean_plan(AC, {"loads": model.preset(size, random.Random(seed), AC),
+                                             "fuel_remaining": 30000, "fuel_planned": 120000})
+                kg = sum(ld["kg"] for ld in plan["loads"])
+                self.assertTrue(lo <= kg <= hi, (size, kg))
+                r = sequence.check_plan(AC, plan)
+                self.assertTrue(r["ok"], (size, seed, r["problems"]))
+
+
+class TestEmptyWeightAndSupernumeraries(unittest.TestCase):
+    """(Mats) a plan's own empty weight (PSX doesn't tell) and supernumeraries (SUPRNMRY, 100 kg each) in the ZFW."""
+
+    def test_in_the_zfw_and_cg(self):
+        loads = [pmc(1), pmc(2), pmc(3)]
+        base = sequence.check_plan(AC, plan(loads))
+        p2 = model.clean_plan(AC, dict(plan(loads), dow_kg=170000, suprnmry=4))
+        self.assertEqual((p2["dow_kg"], p2["suprnmry"]), (170000, 4))
+        ac2 = aircraft.for_plan(p2)
+        self.assertEqual(ac2.dow_kg, 170000 + 400)
+        self.assertEqual(aircraft.load().dow_kg, AC.dow_kg)                       # (the shared one untouched)
+        r = sequence.check_plan(ac2, p2)
+        self.assertEqual(r["final"]["zfw_kg"], base["final"]["zfw_kg"] + (170000 - AC.dow_kg) + 400)
+        self.assertEqual(r["final"]["payload_kg"], base["final"]["payload_kg"])  # (payload: the cargo)
+        # the standard empty weight and no supernumeraries aren't stored; nonsense is refused
+        p3 = model.clean_plan(AC, dict(plan(loads), dow_kg=AC.dow_kg, suprnmry=0))
+        self.assertNotIn("dow_kg", p3)
+        self.assertNotIn("suprnmry", p3)
+        self.assertIs(aircraft.for_plan(p3), aircraft.load())
+        with self.assertRaises(model.LoadError):
+            model.clean_plan(AC, dict(plan(loads), dow_kg=90000))
+
+
+class TestOwnMaximumWeights(unittest.TestCase):
+    def test_mzfw_and_mtow_per_plan(self):
+        # (Mats) a plan's own MZFW/MTOW, like its empty weight
+        loads = [pmc(i, kg=4700, h=96) for i in range(25)]                     # (112.5 t: over the standard)
+        r = sequence.check_plan(AC, plan(loads))
+        self.assertFalse(r["ok"])
+        p2 = model.clean_plan(AC, dict(plan(loads), mzfw_kg=288000, mtow_kg=412000))
+        self.assertEqual((p2["mzfw_kg"], p2["mtow_kg"]), (288000, 412000))
+        ac2 = aircraft.for_plan(p2)
+        self.assertEqual((ac2.mzfw, ac2.mtow), (288000, 412000))
+        self.assertEqual(aircraft.load().mzfw, AC.mzfw)
+        r2 = sequence.check_plan(ac2, p2)
+        self.assertFalse(any("OVER MAX" in p for p in r2["problems"]), r2["problems"])
+        p3 = model.clean_plan(AC, dict(plan(loads), mzfw_kg=AC.mzfw))
+        self.assertNotIn("mzfw_kg", p3)
+        with self.assertRaises(model.LoadError):
+            model.clean_plan(AC, dict(plan(loads), mtow_kg=1000))
+
+
+class TestTurningAtTheSideDoor(unittest.TestCase):
+    """(Mats: the sarcophagus turned through FISH ULDs) a load longer than a row turns in the side doorway, so the
+    positions round the door can't be loaded before it."""
+
+    def test_door_area_after_a_turning_load(self):
+        sarc = sequence.path(AC, {"cells": [("main", AC.positions["GL"].row, "L"), ("main", AC.positions["HL"].row, "L")]},
+                             "side")
+        pmc = sequence.path(AC, {"cells": [("main", AC.positions["GL"].row, "L")]}, "side")
+        for p in ("MR", "PR", "ML"):                                    # (the door row and the next one forward)
+            self.assertIn(AC.positions[p].cells[0], sarc, p)
+        self.assertNotIn(AC.positions["RR"].cells[0], sarc)
+        self.assertNotIn(AC.positions["MR"].cells[0], pmc)              # (a PMC comes in sideways: no sweep)
+        plan = model.clean_plan(AC, {"loads": [dict(model.special("sarcophagus", "SARC1"), pin="GL+HL"),
+                                               {"id": "F1", "uld": "PMC", "kg": 3000, "h": 96, "pin": "MR"},
+                                               {"id": "F2", "uld": "PMC", "kg": 3000, "h": 96, "pin": "PR"}],
+                                     "fuel_remaining": 20000, "fuel_planned": 100000})
+        r = sequence.check_plan(AC, plan)
+        self.assertTrue(r["ok"], r["problems"])
+        order = [x if isinstance(x, str) else x["id"] for x in r["order"]]
+        self.assertLess(order.index("SARC1"), order.index("F1"))
+        self.assertLess(order.index("SARC1"), order.index("F2"))

@@ -1,0 +1,471 @@
+"""In which order the loads can go in: which door each uses, which must go before which (a ULD rolls along the deck
+from its door, so nothing may stand in its way), and an order whose every step keeps the aircraft on its nose gear
+(or within the nose tiedown) whatever the fuel then.
+
+Fuelling: the fuel goes from `fuel_remaining` to `fuel_planned` at a moment we don't know, so every step is checked
+with any fuel in between. There are no fuelling restrictions (Mats, 2026-11-25): within the ZFW limits every load
+tried could be loaded with the fuel going in at any time; a load that couldn't is a plan problem."""
+import time
+
+from frankencargo.engine import balance, model
+
+MAX_NODES = 4000
+MAX_SECONDS = 3.0
+
+
+def _rows(cells):
+    return sorted({c[1] for c in cells})
+
+
+def _lanes(cells):
+    return {c[2] for c in cells}
+
+
+def path(ac, item, door):
+    """The cells a load passes through on its way in by this door (not its own)."""
+    cells = item["cells"]
+    if not cells:
+        return set()
+    deck = cells[0][0]
+    rows = _rows(cells)
+    a, b = rows[0], rows[-1]
+    lanes = _lanes(cells)
+    out = set()
+    if deck == "main":
+        if door == "nose":
+            out = {("main", r, ln) for r in range(0, a) for ln in lanes}
+        else:
+            d = ac.decks["main"]["door_row"]
+            rng = range(b + 1, d + 1) if b < d else (range(d, a) if a > d else range(0))
+            out = {("main", r, ln) for r in rng for ln in lanes}
+            out.add(("main", d, ac.decks["main"]["door_lane"]))
+            if len(rows) >= 2:
+                # (Mats: the sarcophagus turned through FISH ULDs) a load longer than a row comes in end first and
+                # turns on the ball mat in the doorway, biased the way it's going: it sweeps the door row and the next
+                # row that way, both lanes
+                for r in (d, d - 1 if b < d else d + 1):
+                    if 0 <= r < len(ac.decks["main"]["rows"]):
+                        out |= {("main", r, ln) for ln in "LR"}          # (main deck cells are L/R, singles both)
+    else:
+        d = ac.decks[deck]["door_row"]
+        rng = range(b + 1, d + 1) if b < d else (range(d, a) if a > d else range(0))
+        for r in rng:
+            for ln in ac.decks[deck]["rows"][r]["positions"]:
+                out.add((deck, r, ln))
+    return out - set(cells)
+
+
+def choose_doors(ac, items):
+    """{id: door} -- the side door where both would do, the nose door where only it does, and the nose door for a
+    load that would otherwise have to pass a nose-door load (or a load that must). A load that can't avoid that
+    gets door None. Multi-stop (items' "rank"): the nose door too for a load whose way to the side door is blocked by
+    cargo staying aboard longer, and not by the nose."""
+    doors = {}
+    for it in items:
+        ds = it["doors"]
+        doors[it["id"]] = "side" if "side" in ds else ds[0]
+        if doors[it["id"]] == "side" and "nose" in ds:
+            later = [set(map(tuple, y["cells"])) for y in items if y.get("rank", 1) > it.get("rank", 1)]
+            if later:
+                ps, pn = path(ac, it, "side"), path(ac, it, "nose")
+                if any(ps & c for c in later) and not any(pn & c for c in later):
+                    doors[it["id"]] = "nose"
+    changed = True
+    while changed:
+        changed = False
+        for x in items:
+            if doors[x["id"]] != "nose":
+                continue
+            px = path(ac, x, "nose")
+            for y in items:
+                if y is x or doors[y["id"]] != "side" or not (set(y["cells"]) & px):
+                    continue
+                if set(x["cells"]) & path(ac, y, "side"):        # each in the other's way
+                    if "nose" in y["doors"]:
+                        doors[y["id"]] = "nose"
+                        changed = True
+                    else:
+                        doors[y["id"]] = None
+    return doors
+
+
+def precedence(ac, items, doors):
+    """{id: set of ids that must be in before it}."""
+    before = {it["id"]: set() for it in items}
+    for i in items:
+        d = doors[i["id"]]
+        if d is None:
+            continue
+        p = path(ac, i, d)
+        for j in items:
+            if j is not i and p & set(j["cells"]):
+                before[j["id"]].add(i["id"])        # i passes j's place: i goes first
+    return before
+
+
+def _fuels(ac, plan, mode, final):
+    rem, pl = plan["fuel_remaining"], plan["fuel_planned"]
+    every = balance.fuel_breakpoints(ac, rem, pl)
+    if mode == "any":
+        return every
+    if mode == "after":
+        return every if final else [rem]
+    return [pl]                                         # before
+
+
+STEER_PCT = 22.0          # the order keeps the CG near this as it goes, well inside the ground limits
+
+
+def _check(ac, cargo, fuels, tiedown):
+    """(how far the CG strays from STEER_PCT, % MAC, at worst; problem or None) over these fuel loads."""
+    worst, problem = 0.0, None
+    for f in fuels:
+        w, arm = balance.weigh(ac, cargo, f)
+        worst = max(worst, abs(ac.pct_mac(arm) - STEER_PCT))
+        p = balance.ground_check(ac, w, arm, tiedown)
+        if p and problem is None:
+            problem = p
+    return worst, problem
+
+
+def find_order(ac, plan, items, before, mode, base=()):
+    """(order or None, why not) -- a load order safe at every step in this fuelling mode; base: cargo already
+    aboard [(kg, arm)] (re-planning during loading; before then only names loads among items)."""
+    tiedown = plan["tiedown"]
+    by = {it["id"]: it for it in items}
+    base = list(base)
+    before = {i: {j for j in b if j in by} for i, b in before.items()}
+    if mode == "before":
+        _, p = _check(ac, base, balance.fuel_breakpoints(ac, plan["fuel_remaining"], plan["fuel_planned"]), tiedown)
+    else:
+        _, p = _check(ac, base, _fuels(ac, plan, mode, False), tiedown)
+    if p:
+        return None, ("NOW: " if base else "EMPTY AIRCRAFT: ") + p
+    _, p = _check(ac, base + [(it["kg"], it["arm"]) for it in items], _fuels(ac, plan, mode, True), tiedown)
+    if p:
+        return None, "FULLY LOADED: " + p                # (no order helps)
+    t_end = time.monotonic() + MAX_SECONDS
+    failed = set()
+    nodes = [0]
+    deepest = [None, -1]
+    order = []
+
+    def go(done, cargo):
+        if len(done) == len(items):
+            return True
+        if done in failed or nodes[0] > MAX_NODES or time.monotonic() > t_end:
+            return False
+        nodes[0] += 1
+        ready = [i for i in by if i not in done and before[i] <= done]
+        scored = []
+        for i in ready:
+            c = cargo + [(by[i]["kg"], by[i]["arm"])]
+            final = len(done) + 1 == len(items)
+            margin, p = _check(ac, c, _fuels(ac, plan, mode, final), tiedown)
+            if p:
+                if len(done) > deepest[1]:
+                    deepest[0], deepest[1] = "AFTER %d LOADS, LOADING %s: %s" % (len(done), i, p), len(done)
+                continue
+            scored.append((-by[i].get("rank", 1), by[i].get("late", False), round(margin, 1), by[i].get("seq_hint", 0),
+                           i, c))
+        # the through cargo (multi-stop: for later stops) first, last-on loads (perishables, mail, ...) after the rest;
+        # then the one keeping the CG nearest the middle
+        scored.sort()
+        for _, _, _, _, i, c in scored:
+            order.append(i)
+            if go(done | {i}, c):
+                return True
+            order.pop()
+        failed.add(done)
+        return False
+
+    if go(frozenset(), base):
+        return list(order), None
+    if not any(not before[i] for i in by):
+        return None, "THE LOADS BLOCK EACH OTHER"
+    return None, deepest[0] or ("NO ORDER FOUND (SEARCH LIMIT)" if nodes[0] > MAX_NODES else "THE LOADS BLOCK EACH OTHER")
+
+
+def plan_order(ac, plan, placed):
+    """The whole check for placed loads ({id: placement}, see fit): doors, order, the steps'
+    weights and CGs, and the final ZFW/TOW limits."""
+    by = {ld["id"]: ld for ld in plan["loads"]}
+    rank = model.stop_rank(plan)
+    items = []
+    for n, (i, c) in enumerate(sorted(placed.items(), key=lambda kv: kv[1]["arm"])):
+        items.append({"id": i, "kg": by[i]["kg"], "arm": c["arm"], "cells": c["cells"], "doors": c["doors"],
+                      "seq_hint": n, "late": model.late(by[i]),
+                      # (cargo already aboard can't move: for the doors it counts as staying longest)
+                      "rank": 99 if by[i].get("aboard") else rank.get(i, 1)})
+    doors = choose_doors(ac, items)
+    problems = ["%s CAN'T REACH ITS POSITION THROUGH ANY DOOR" % i for i, d in doors.items() if d is None]
+    # (the next leg) cargo already aboard is in place: the order is only for the rest, starting from it
+    aboard = [it for it in items if by[it["id"]].get("aboard")]
+    aboard_cells = {tuple(x) for it in aboard for x in it["cells"]}
+    for it in items:
+        if not by[it["id"]].get("aboard") and doors[it["id"]] and \
+                path(ac, it, doors[it["id"]]) & aboard_cells:
+            problems.append("%s CAN'T GET PAST THE CARGO ALREADY ABOARD" % it["id"])
+            doors[it["id"]] = None
+    items = [it for it in items if not by[it["id"]].get("aboard")]
+    base = [(it["kg"], it["arm"]) for it in aboard]
+    before = precedence(ac, [it for it in items if doors[it["id"]]], doors)
+    items_ok = [it for it in items if doors[it["id"]]]
+    result = {"doors": doors, "order": [], "restriction": None, "problems": problems, "steps": []}
+    order, why = find_order(ac, plan, items_ok, before, "any", base=base)
+    if order is None:
+        result["restriction"] = "impossible"            # (no safe order at every fuel: a plan problem)
+        problems.append(why)
+        return result
+    result["order"] = order
+    cargo = list(base)
+    rem, pl = plan["fuel_remaining"], plan["fuel_planned"]
+    for i in order:
+        cargo.append((by[i]["kg"], placed[i]["arm"]))
+        w0, a0 = balance.weigh(ac, cargo, rem)
+        w1, a1 = balance.weigh(ac, cargo, pl)
+        zw, za = balance.weigh(ac, cargo, 0)
+        result["steps"].append({"id": i, "door": doors[i], "zfw_kg": round(zw), "zfw_pct": round(ac.pct_mac(za), 2),
+                                "pct_remaining": round(ac.pct_mac(a0), 2), "pct_planned": round(ac.pct_mac(a1), 2),
+                                "nose_kg_remaining": round(balance.nose_gear_kg(ac, w0, a0)),
+                                "nose_kg_planned": round(balance.nose_gear_kg(ac, w1, a1)),
+                                "aft_ground_pct": round(ac.pct_mac(balance.aft_ground_arm(ac, max(w0, w1),
+                                                                                         plan["tiedown"])), 2)})
+    zw, za = balance.weigh(ac, cargo, 0)
+    tw, ta = balance.weigh_psx(ac, cargo, pl)        # (the take-off CG as PSX's FMC sees it)
+    result["final"] = {"payload_kg": round(sum(k for k, _ in cargo)), "zfw_kg": round(zw),
+                       "zfw_pct": round(ac.pct_mac(za), 2), "tow_kg": round(tw), "tow_pct": round(ac.pct_mac(ta), 2),
+                       "zfw_limits": [round(x, 1) for x in balance.limits(ac, "zfw", zw)],
+                       "tow_limits": [round(x, 1) for x in balance.limits(ac, "tow", tw)]}
+    # the ZFW limits only: take-off weight, fuel and runways are the flight planner's (Mats, 2026-11-24)
+    p = balance.envelope_check(ac, "zfw", zw, za)
+    if p:
+        problems.append(p)
+    return result
+
+
+def check_plan(ac, plan):
+    """Fit and order a cleaned plan: {"placed": {id: placement}, "unplaced": {id: why}, ...plan_order's}."""
+    from frankencargo.engine import fit
+    rank = model.stop_rank(plan)
+    policy = plan.get("late_policy")
+    for tgt in (None,) + FALLBACK_TARGETS:
+        # (the CG aimed a little aft of mid; if no safe loading order exists that way -- heavy cars filling the main
+        # deck front to back -- a target nearer the old one is tried)
+        f = fit.fit(ac, plan["loads"], rank, target_pct=tgt, late_policy="door" if policy == "door" else "balance")
+        r = plan_order(ac, plan, f["placed"])
+        if not r["problems"] or f["unplaced"]:
+            break
+    r["placed"] = {i: {"positions": c["positions"], "deck": c["deck"], "arm": round(c["arm"], 1), "doors": c["doors"],
+                       "per_pos_kg": round(c["per_pos_kg"]), "cells": [list(x) for x in c["cells"]]}
+                   for i, c in f["placed"].items()}
+    r["unplaced"] = f["unplaced"]
+    r["stops"], r["warnings"] = stop_summary(ac, plan, r)
+    r["warnings"] += cg_cautions(ac, plan, r)
+    moved = f.get("late_moved") or []
+    if moved and policy is None:
+        # (Mats) by their door the CG would end up near a limit: the crew chooses -- that CG, or the loads moved (they
+        # may wait longer to come off: perishables may perish)
+        door = fit.fit(ac, plan["loads"], rank, target_pct=tgt, late_policy="door")
+        cargo = [(next(ld["kg"] for ld in plan["loads"] if ld["id"] == i), c["arm"]) for i, c in door["placed"].items()]
+        out = []
+        for kind, fuel in (("zfw", 0), ("tow", plan.get("fuel_planned") or 0)):
+            w, arm = balance.weigh_psx(ac, cargo, fuel)
+            out.append({"kind": kind, "pct": round(ac.pct_mac(arm), 2), "limits": [round(x, 1) for x in balance.limits(ac, kind, w)],
+                        "out": balance.envelope_check(ac, kind, w, arm) if kind == "zfw" else None})
+        if door["unplaced"] or out[0]["out"]:
+            r["warnings"].append("LAST ON/FIRST OFF LOADS MOVED AWAY FROM THE DOOR (%s): BY IT THE ZFW CG WOULD BE OUT "
+                                 "OF LIMITS" % " ".join(moved))
+        else:
+            r["ask_late"] = {"moved": moved, "door": out}
+            r["problems"].append("CREW: KEEP %s BY THE DOOR (ZFW CG %.1f %%, TOW CG %.1f %%) OR MOVE THEM FOR A MID CG "
+                                 "(THEY MAY WAIT LONGER TO COME OFF)?" % (" ".join(moved), out[0]["pct"], out[1]["pct"]))
+    elif moved:
+        r["warnings"].append("LAST ON/FIRST OFF LOADS MOVED AWAY FROM THE DOOR FOR THE CG (CREW'S CHOICE): " + " ".join(moved))
+    fuel_question(ac, plan, r)
+    from frankencargo.engine import climate
+    r["climate"] = climate.requirements(plan, r)
+    for c, x in r["climate"]["compartments"].items():
+        if x["conflict"]:
+            r["problems"].append("%s: LIVE ANIMALS AND PERISHABLES NEED DIFFERENT TEMPERATURES" % c)
+    r["ok"] = not f["unplaced"] and not r["problems"] and r["restriction"] != "impossible"
+    return r
+
+
+FALLBACK_TARGETS = (22.0, 20.0, 26.0)
+
+
+def fuel_issues(ac, plan, r):
+    """(Mats) what the planned fuel does wrong with this load: over the MTOW, the take-off CG (PSX's) out of limits."""
+    f = r.get("final") or {}
+    if not f or r.get("unplaced"):
+        return []
+    out = []
+    if f["tow_kg"] > ac.mtow:
+        out.append("TAKE-OFF WEIGHT %s KG OVER THE MTOW %s KG" % (format(f["tow_kg"], ","), format(ac.mtow, ",")))
+    cargo = [(next(ld["kg"] for ld in plan["loads"] if ld["id"] == i), c["arm"]) for i, c in r.get("placed", {}).items()]
+    w, arm = balance.weigh_psx(ac, cargo, plan.get("fuel_planned") or 0)
+    pct, (fwd, aft) = ac.pct_mac(arm), balance.limits(ac, "tow", w)
+    if pct < fwd - 1e-9 or pct > aft + 1e-9:
+        out.append("TAKE-OFF CG %.1f %% MAC %s OF THE LIMIT %.1f (ESTIMATED LIMITS)" % (
+            pct, "FORWARD" if pct < fwd else "AFT", fwd if pct < fwd else aft))
+    return out
+
+
+def fuel_question(ac, plan, r):
+    """(Mats) the fuel puts the aircraft over the MTOW or the take-off CG out of limits: the crew chooses -- change the
+    load, change the fuel, or continue anyway (plan "fuel_ok": that fuel, accepted) -- and the plan can't be finished
+    until then. Too little/much fuel for a safe loading order on the ground is a plan problem already (no 'anyway')."""
+    issues = fuel_issues(ac, plan, r)
+    if not issues:
+        return
+    fuel = [plan.get("fuel_remaining") or 0, plan.get("fuel_planned") or 0]
+    if plan.get("fuel_ok") == fuel:
+        r["warnings"].extend(x + " -- CREW CONTINUED ANYWAY" for x in issues)
+        return
+    r["ask_fuel"] = {"issues": issues, "fuel": fuel}
+    r["problems"].append("CREW: " + "; ".join(issues) + " -- CHANGE THE LOAD OR THE FUEL, OR CONTINUE ANYWAY?")
+
+
+def cg_cautions(ac, plan, r):
+    """(Mats) the planned ZFW and take-off CGs near a limit of the envelope (take-off: estimated limits)."""
+    out = []
+    cargo = [(next(ld["kg"] for ld in plan["loads"] if ld["id"] == i), c["arm"]) for i, c in r.get("placed", {}).items()]
+    if not cargo:
+        return out
+    for kind, fuel in (("zfw", 0), ("tow", plan.get("fuel_planned") or 0)):
+        w, arm = balance.weigh_psx(ac, cargo, fuel)
+        c = balance.near_limit(ac, kind, w, arm)
+        if c:
+            out.append(c + (" (ESTIMATED LIMITS)" if kind == "tow" else "") +
+                       " -- AN OVERWEIGHT ULD COULD TAKE IT OUT OF LIMITS")
+    return out
+
+
+def stop_summary(ac, plan, r):
+    """(Multi-stop) per intermediate stop: what comes off there, the through cargo in its way (rehandled: off and back
+    on), and the aircraft left with only the through cargo. ([{stop, off, kg, rehandle, zfw_kg, zfw_pct, limits}],
+    warnings)."""
+    st = model.plan_stops(plan)
+    if len(st) < 3:
+        return [], []
+    by = {ld["id"]: ld for ld in plan["loads"]}
+    rank = model.stop_rank(plan)
+    placed = r.get("placed") or {}
+    doors = r.get("doors") or {}
+    out, warn = [], []
+    for k in range(1, len(st) - 1):
+        off = [i for i in r.get("order") or placed if i in placed and rank[i] == k]
+        stay = [i for i in placed if rank[i] > k]
+        rehandle = set()
+        for i in off:
+            # by whichever of its doors has the least through cargo in the way
+            best = None
+            for d in placed[i].get("doors") or [doors.get(i)]:
+                if d not in ("nose", "side", "FWD", "AFT"):
+                    continue
+                p = path(ac, {"cells": [tuple(x) for x in placed[i]["cells"]]}, d)
+                ws = {j for j in stay if p & {tuple(x) for x in placed[j]["cells"]}}
+                if best is None or len(ws) < len(best):
+                    best = ws
+            rehandle.update(best or ())
+        w, arm = balance.weigh(ac, [(by[i]["kg"], placed[i]["arm"]) for i in stay], 0)
+        lim = [round(x, 1) for x in balance.limits(ac, "zfw", w)]
+        x = {"stop": st[k], "off": off, "kg": round(sum(by[i]["kg"] for i in off)), "rehandle": sorted(rehandle),
+             "through": stay, "zfw_kg": round(w), "zfw_pct": round(ac.pct_mac(arm), 2), "limits": lim}
+        out.append(x)
+        if rehandle:
+            warn.append("REHANDLING AT %s: %s IN THE WAY (OFF AND BACK ON)" % (st[k], " ".join(x["rehandle"])))
+        if stay and balance.envelope_check(ac, "zfw", w, arm):
+            warn.append("AFTER UNLOADING AT %s THE THROUGH CARGO ALONE GIVES ZFW CG %.1f %% MAC (LIMITS %.1f-%.1f): "
+                        "THE NEXT LEG'S LOAD MUST BALANCE IT" % (st[k], x["zfw_pct"], lim[0], lim[1]))
+    return out, warn
+
+
+def find_unload_order(ac, plan, items, fuels, tiedown, base=()):
+    """(order or None, why not) -- an order to take these loads off ([{id, kg, arm, cells, door, late}]) in which
+    nothing still aboard stands between a load and its door, and the aircraft stays safe on the ground at every step
+    with these fuel loads (unloading the forward holds first is how a 747F sits on its tail). Last-on loads (perishables,
+    mail, ...) first, safety permitting. base: cargo staying aboard throughout [(kg, arm)] (multi-stop)."""
+    base = list(base)
+    by = {it["id"]: it for it in items}
+    before = {i: set() for i in by}                 # what must be off before it
+    for i, it in by.items():
+        p = path(ac, it, it["door"])
+        for j, jt in by.items():
+            if j != i and p & set(jt["cells"]):
+                before[i].add(j)
+    _, p = _check(ac, base + [(it["kg"], it["arm"]) for it in items], fuels, tiedown)
+    if p:
+        return None, "AS IT STANDS: " + p
+    t_end = time.monotonic() + MAX_SECONDS
+    failed, nodes, order, deepest = set(), [0], [], [None, -1]
+
+    def go(gone):
+        if len(gone) == len(items):
+            return True
+        if gone in failed or nodes[0] > MAX_NODES or time.monotonic() > t_end:
+            return False
+        nodes[0] += 1
+        rest = [x for x in by if x not in gone]
+        scored = []
+        for i in rest:
+            if not before[i] <= gone:
+                continue
+            cargo = base + [(by[x]["kg"], by[x]["arm"]) for x in rest if x != i]
+            margin, p = _check(ac, cargo, fuels, tiedown)
+            if p:
+                if len(gone) > deepest[1]:
+                    deepest[0], deepest[1] = "AFTER %d OFF, TAKING %s OFF: %s" % (len(gone), i, p), len(gone)
+                continue
+            scored.append((not by[i].get("late", False), round(margin, 1), i))
+        scored.sort()
+        for _, _, i in scored:
+            order.append(i)
+            if go(gone | {i}):
+                return True
+            order.pop()
+        failed.add(gone)
+        return False
+
+    if go(frozenset()):
+        return list(order), None
+    return None, deepest[0] or "THE LOADS BLOCK EACH OTHER"
+
+
+REARRANGE_S = 20.0                  # the most a rearrangement may search
+REARRANGE_MODES = ("fwd", "aft")
+
+
+def rearrange(ac, plan, mode, budget_s=REARRANGE_S):
+    """(Mats) the same loads placed for a very forward ("fwd") or very aft ("aft") ZFW CG -- as near the limit as still
+    checks out, safe on the ground all through loading. Every load is pinned where it ends up (cargo already aboard
+    stays where it is). (plan, result) or (None, why not)."""
+    from frankencargo.engine import fit
+    t_end = time.monotonic() + budget_s
+    free = [{k: v for k, v in ld.items() if k != "pin"} if not ld.get("aboard") else ld for ld in plan["loads"]]
+    w = ac.dow_kg + sum(ld["kg"] for ld in plan["loads"])
+    lo, hi = balance.limits(ac, "zfw", min(w, ac.mzfw))
+    steps = (0.3, 0.6, 1.0, 1.5, 2.5, 3.5, 5.0, 6.5, 8.0)
+    targets = [lo + s for s in steps] if mode == "fwd" else [hi - s for s in steps]
+    rank = model.stop_rank(plan)
+    tried = set()
+    last_why = "NO ARRANGEMENT FOUND"
+    for t in targets:
+        if time.monotonic() > t_end:
+            last_why = "NO ARRANGEMENT FOUND IN TIME"
+            break
+        f = fit.fit(ac, free, rank, target_pct=t)
+        if f["unplaced"]:
+            continue
+        pinned = [dict(ld, pin="+".join(f["placed"][ld["id"]]["positions"])) for ld in free]
+        sig = tuple(sorted((ld["id"], ld["pin"]) for ld in pinned))
+        if sig in tried:
+            continue
+        tried.add(sig)
+        p2 = dict(plan, loads=pinned)
+        r = check_plan(ac, p2)
+        if r["ok"]:
+            return p2, r
+        last_why = (r["problems"] or ["DOESN'T CHECK OUT"])[0]
+    return None, last_why

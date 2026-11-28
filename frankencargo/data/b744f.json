@@ -1,0 +1,558 @@
+{
+  "_note": "Boeing 747-400F for Flight Centre's cargo load planner. FLIGHT SIMULATION ONLY, NOT approved for real weight and balance. Balance arms (B.A., inches; nose ~B.A. 90), position boundaries, contours and doors after Boeing's 747-400F Weight and Balance Control and Loading Manual excerpts (NTSB docket DCA13MA120) and the 747-400 ACAP (D6-58326-1 Rev F); weights from the ACAP (MZFW 610,000 lb standard). LEMAC derived (main gear centroid ~44.5% MAC); main deck position limits by zone from Boeing's StartupBoeing 747-400F sheet (nose 3,720 / forward 4,808 / over the wing 8,210 / aft 4,808 / tail 2,041 kg per 96x125 position; which rows are in which zone is our estimate: nose A1-B1, forward C-F, wing G-L, aft M-S, tail T); ULD max gross weights: PMC 6,804 kg (Atlas Air), PAG 6,033, PGA 11,340, AKE 1,588 (IATA ratings, estimates); lower deck arms and the empty CG are estimates. Max static nose gear load 80,100 lb (36,350 kg): 747-400F at 873,000 lb MTW, ACAP Table 7.3. Lengths in inches, weights in kg. Fuel: PSX's tank capacities and its CG shift per tank group (fuel.psx_shift, psxhacks' stack measurements 2026-11-27); the tank arms below are the older weighted-average estimates, no longer used for the CG.",
+  "name": "747-400F",
+  "dow_kg": 166500,
+  "dow_arm": 1352,
+  "mzfw_kg": 276691,
+  "mtow_kg": 396893,
+  "mtw_kg": 397801,
+  "mac_in": 327.8,
+  "lemac_in": 1257,
+  "nose_gear_arm": 395,
+  "main_gear_arm": 1403,
+  "min_nose_gear_share": 0.03,
+  "tiedown_max_kg": 20000,
+  "envelope": {
+    "zfw": {
+      "fwd": [
+        [
+          160000,
+          11.0
+        ],
+        [
+          276691,
+          14.0
+        ]
+      ],
+      "aft": [
+        [
+          160000,
+          33.0
+        ],
+        [
+          276691,
+          33.0
+        ]
+      ]
+    },
+    "tow": {
+      "fwd": [
+        [
+          200000,
+          11.0
+        ],
+        [
+          300000,
+          11.0
+        ],
+        [
+          396893,
+          17.0
+        ]
+      ],
+      "aft": [
+        [
+          200000,
+          33.0
+        ],
+        [
+          350000,
+          33.0
+        ],
+        [
+          396893,
+          29.0
+        ]
+      ]
+    }
+  },
+  "main": {
+    "row_len": 125,
+    "side_door": {
+      "row": "P",
+      "lane": "L",
+      "width": 134,
+      "height": 120,
+      "max_len": 240,
+      "thin_max_len": 400,
+      "thin": 60
+    },
+    "nose_door": {
+      "width": 136,
+      "height": 96,
+      "max_len": 480
+    },
+    "rows": [
+      {
+        "row": "A1",
+        "arm": 215,
+        "height": 96,
+        "single": {
+          "pos": "A1",
+          "width": 96,
+          "max": 3720
+        }
+      },
+      {
+        "row": "A2",
+        "arm": 315,
+        "height": 96,
+        "single": {
+          "pos": "A2",
+          "width": 125,
+          "max": 3720
+        }
+      },
+      {
+        "row": "B1",
+        "arm": 440,
+        "height": 96,
+        "single": {
+          "pos": "B1",
+          "width": 125,
+          "max": 3720
+        }
+      },
+      {
+        "row": "C",
+        "arm": 588,
+        "height": 96,
+        "max": 4808
+      },
+      {
+        "row": "D",
+        "arm": 714,
+        "height": 96,
+        "max": 4808
+      },
+      {
+        "row": "E",
+        "arm": 840,
+        "height": 118,
+        "max": 4808
+      },
+      {
+        "row": "F",
+        "arm": 966,
+        "height": 118,
+        "max": 4808
+      },
+      {
+        "row": "G",
+        "arm": 1092,
+        "height": 118,
+        "max": 8210
+      },
+      {
+        "row": "H",
+        "arm": 1218,
+        "height": 118,
+        "max": 8210
+      },
+      {
+        "row": "J",
+        "arm": 1344,
+        "height": 118,
+        "max": 8210
+      },
+      {
+        "row": "K",
+        "arm": 1470,
+        "height": 118,
+        "max": 8210
+      },
+      {
+        "row": "L",
+        "arm": 1596,
+        "height": 118,
+        "max": 8210
+      },
+      {
+        "row": "M",
+        "arm": 1722,
+        "height": 118,
+        "max": 4808
+      },
+      {
+        "row": "P",
+        "arm": 1848,
+        "height": 113,
+        "max": 4808
+      },
+      {
+        "row": "R",
+        "arm": 1974,
+        "height": 118,
+        "max": 4808
+      },
+      {
+        "row": "S",
+        "arm": 2100,
+        "height": 118,
+        "max": 4808
+      },
+      {
+        "row": "T",
+        "arm": 2226,
+        "height": 118,
+        "single": {
+          "pos": "T",
+          "width": 96,
+          "max": 2041
+        }
+      }
+    ],
+    "lane_width": 96,
+    "centre_width": 196
+  },
+  "lower": {
+    "row_len": 96,
+    "height": 64,
+    "lane_width": 125,
+    "door": {
+      "width": 104,
+      "height": 66
+    },
+    "holds": [
+      {
+        "hold": "FWD",
+        "door_row": "21P",
+        "rows": [
+          {
+            "row": "11P",
+            "arm": 557,
+            "max": 5035
+          },
+          {
+            "row": "12P",
+            "arm": 657,
+            "max": 5035
+          },
+          {
+            "row": "21P",
+            "arm": 757,
+            "max": 5035
+          },
+          {
+            "row": "22P",
+            "arm": 857,
+            "max": 5035
+          },
+          {
+            "row": "23P",
+            "arm": 957,
+            "max": 5035
+          }
+        ]
+      },
+      {
+        "hold": "AFT",
+        "door_row": "32P",
+        "rows": [
+          {
+            "row": "31P",
+            "arm": 1577,
+            "max": 5035
+          },
+          {
+            "row": "32P",
+            "arm": 1677,
+            "max": 5035
+          },
+          {
+            "row": "41P",
+            "arm": 1777,
+            "max": 5035
+          },
+          {
+            "row": "42P",
+            "arm": 1877,
+            "max": 5035
+          },
+          {
+            "row": "43",
+            "arm": 1962,
+            "ake": [
+              {
+                "pos": "43L",
+                "max": 1588
+              },
+              {
+                "pos": "43R",
+                "max": 1588
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "bulk": {
+    "pos": "5",
+    "arm": 2077,
+    "max": 3400,
+    "door": {
+      "width": 48,
+      "height": 44
+    }
+  },
+  "fuel": {
+    "tanks": [
+      {
+        "tank": "M1",
+        "kg": 13621,
+        "arm": 1456.0
+      },
+      {
+        "tank": "M2",
+        "kg": 38128,
+        "arm": 1323.5
+      },
+      {
+        "tank": "M3",
+        "kg": 38128,
+        "arm": 1323.5
+      },
+      {
+        "tank": "M4",
+        "kg": 13621,
+        "arm": 1456.0
+      },
+      {
+        "tank": "R2",
+        "kg": 4017,
+        "arm": 1496.9
+      },
+      {
+        "tank": "R3",
+        "kg": 4017,
+        "arm": 1496.9
+      },
+      {
+        "tank": "CWT",
+        "kg": 52163,
+        "arm": 1226.2
+      }
+    ],
+    "order": [
+      [
+        "M1",
+        "M2",
+        "M3",
+        "M4"
+      ],
+      [
+        "M2",
+        "M3"
+      ],
+      [
+        "R2",
+        "R3"
+      ],
+      [
+        "CWT"
+      ]
+    ],
+    "extra_arms": {
+      "STAB": 2700,
+      "AUX": 1226.2
+    },
+    "psx_shift": {
+      "_note": "PSX's CG with fuel is its ZFW CG plus a shift per tank group that depends only on that group's kg (psxhacks, stack B, PSX 10.195, 2026-11-27: one group at a time from TrueCg 25.0; the same from ZFW CGs 15-30 and ZFWs 370,000-750,000 lb; groups add up). STAB is an estimate (229 kg about +0.2 on FTECH1; no stack took STAB fuel); AUX unmeasured (0).",
+      "groups": {
+        "M1+M4": [
+          "M1",
+          "M4"
+        ],
+        "M2+M3": [
+          "M2",
+          "M3"
+        ],
+        "R2+R3": [
+          "R2",
+          "R3"
+        ],
+        "CWT": [
+          "CWT"
+        ],
+        "STAB": [
+          "STAB"
+        ],
+        "AUX": [
+          "AUX"
+        ]
+      },
+      "M1+M4": [
+        [
+          0,
+          0
+        ],
+        [
+          2724,
+          0.4
+        ],
+        [
+          6810,
+          0.9
+        ],
+        [
+          13620,
+          1.9
+        ],
+        [
+          20432,
+          2.8
+        ],
+        [
+          27106,
+          3.7
+        ],
+        [
+          27242,
+          3.7
+        ]
+      ],
+      "M2+M3": [
+        [
+          0,
+          0
+        ],
+        [
+          7626,
+          -0.2
+        ],
+        [
+          19064,
+          -0.5
+        ],
+        [
+          38128,
+          -1.0
+        ],
+        [
+          57192,
+          -1.6
+        ],
+        [
+          75874,
+          -2.1
+        ],
+        [
+          76256,
+          -2.1
+        ]
+      ],
+      "R2+R3": [
+        [
+          0,
+          0
+        ],
+        [
+          804,
+          0.2
+        ],
+        [
+          2008,
+          0.4
+        ],
+        [
+          4016,
+          0.8
+        ],
+        [
+          6026,
+          1.2
+        ],
+        [
+          8034,
+          1.6
+        ]
+      ],
+      "CWT": [
+        [
+          0,
+          0
+        ],
+        [
+          5216,
+          -0.7
+        ],
+        [
+          13041,
+          -1.8
+        ],
+        [
+          15847,
+          -2.2
+        ],
+        [
+          26082,
+          -3.6
+        ],
+        [
+          39122,
+          -5.3
+        ],
+        [
+          52163,
+          -7.1
+        ]
+      ],
+      "STAB": [
+        [
+          0,
+          0
+        ],
+        [
+          10000,
+          9.0
+        ]
+      ],
+      "AUX": [
+        [
+          0,
+          0
+        ],
+        [
+          10000,
+          0.0
+        ]
+      ]
+    }
+  },
+  "ulds": {
+    "PMC": {
+      "l": 125,
+      "w": 96,
+      "desc": "PMC pallet 96x125 in",
+      "max_kg": 6804
+    },
+    "PAG": {
+      "l": 125,
+      "w": 88,
+      "desc": "PAG pallet 88x125 in",
+      "max_kg": 6033
+    },
+    "PGA": {
+      "l": 238,
+      "w": 96,
+      "desc": "PGA pallet 96x238 in (20 ft)",
+      "max_kg": 11340
+    },
+    "AKE": {
+      "l": 61,
+      "w": 60,
+      "h": 64,
+      "desc": "AKE container (LD3)",
+      "max_kg": 1588
+    },
+    "BULK": {
+      "desc": "Loose cargo (bulk hold)"
+    },
+    "OUT": {
+      "desc": "Outsize: own dimensions"
+    }
+  },
+  "fwd_ground_pct": 8.0,
+  "max_nose_gear_kg": 36350
+}
