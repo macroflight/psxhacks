@@ -55,6 +55,9 @@ def path(ac, item, door):
     return out - set(cells)
 
 
+ABOARD_RANK = 99          # (plan_order) cargo already aboard counts as staying longest: it can't move for the loading
+
+
 def choose_doors(ac, items):
     """{id: door} -- the side door where both would do, the nose door where only it does, and the nose door for a
     load that would otherwise have to pass a nose-door load (or a load that must). A load that can't avoid that
@@ -66,9 +69,15 @@ def choose_doors(ac, items):
         doors[it["id"]] = "side" if "side" in ds else ds[0]
         if doors[it["id"]] == "side" and "nose" in ds:
             later = [set(map(tuple, y["cells"])) for y in items if y.get("rank", 1) > it.get("rank", 1)]
+            aboard = [c for y, c in zip([y for y in items if y.get("rank", 1) > it.get("rank", 1)], later)
+                      if y.get("rank", 1) >= ABOARD_RANK]
             if later:
                 ps, pn = path(ac, it, "side"), path(ac, it, "nose")
                 if any(ps & c for c in later) and not any(pn & c for c in later):
+                    doors[it["id"]] = "nose"
+                elif any(ps & c for c in aboard) and not any(pn & c for c in aboard):
+                    # (the next leg) cargo already aboard can't move for it: the nose door, even if cargo staying
+                    # longer is in that way at its stop (a rehandling there beats not loading it at all)
                     doors[it["id"]] = "nose"
     changed = True
     while changed:
@@ -200,7 +209,7 @@ def plan_order(ac, plan, placed, rehandle=False):
         items.append({"id": i, "kg": by[i]["kg"], "arm": c["arm"], "cells": c["cells"], "doors": c["doors"],
                       "seq_hint": n, "late": model.late(by[i]),
                       # (cargo already aboard can't move: for the doors it counts as staying longest)
-                      "rank": 99 if by[i].get("aboard") else rank.get(i, 1)})
+                      "rank": ABOARD_RANK if by[i].get("aboard") else rank.get(i, 1)})
     doors = choose_doors(ac, items)
     problems = ["%s CAN'T REACH ITS POSITION THROUGH ANY DOOR" % i for i, d in doors.items() if d is None]
     # (the next leg) cargo already aboard is in place: the order is only for the rest, starting from it

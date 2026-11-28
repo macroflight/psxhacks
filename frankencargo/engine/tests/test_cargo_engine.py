@@ -658,3 +658,19 @@ class TestTurningAtTheSideDoor(unittest.TestCase):
         order = [x if isinstance(x, str) else x["id"] for x in r["order"]]
         self.assertLess(order.index("SARC1"), order.index("F1"))
         self.assertLess(order.index("SARC1"), order.index("F2"))
+
+
+class TestDoorPastCargoAboard(unittest.TestCase):
+    def test_nose_door_when_cargo_aboard_blocks_the_side_door(self):
+        # (psxhacks' campaign, seed 4) a Trip's leg 2: through cargo aboard at GL/HL walls in the left lane from the
+        # side door; a new load forward of it must come in by the nose door even though a load staying aboard longer
+        # (dest 2) is in that way at its stop -- not "CAN'T GET PAST THE CARGO ALREADY ABOARD"
+        plan = dict({'fuel_remaining': 9000, 'fuel_planned': 89000, 'route': 'EHAM-EDDF', 'stops': ['EHAM', 'EDDF', 'REMAIN'], 'leg_no': 2, 'dow_kg': 154600, 'mzfw_kg': 281100, 'mtow_kg': 396893}, loads=[{'id': 'P08', 'uld': 'PMC', 'kg': 2660, 'h': 96, 'code': 'MACH', 'aboard': True, 'pin': 'JR'}, {'id': 'P09', 'uld': 'PMC', 'kg': 3210, 'h': 96, 'code': 'PER', 'aboard': True, 'pin': 'HR'}, {'id': 'P10', 'uld': 'PMC', 'kg': 3670, 'h': 96, 'code': 'PER', 'aboard': True, 'pin': 'HL'}, {'id': 'P13', 'uld': 'PMC', 'kg': 2150, 'h': 96, 'code': 'TEXT', 'aboard': True, 'pin': 'ER'}, {'id': 'P14', 'uld': 'PMC', 'kg': 1850, 'h': 96, 'code': 'GEN', 'aboard': True, 'pin': 'T'}, {'id': 'P15', 'uld': 'PMC', 'kg': 3280, 'h': 118, 'code': 'TEXT', 'aboard': True, 'pin': 'GR'}, {'id': 'P25', 'uld': 'PMC', 'kg': 3850, 'h': 96, 'code': 'GEN', 'aboard': True, 'pin': 'FR'}, {'id': 'P27', 'uld': 'PMC', 'kg': 3200, 'h': 118, 'code': 'GEN', 'aboard': True, 'pin': 'GL'}, {'id': 'P54', 'uld': 'PMC', 'kg': 2240, 'h': 63, 'code': 'GEN', 'aboard': True, 'pin': '31P'}, {'id': 'P01', 'uld': 'PMC', 'kg': 1630, 'h': 96, 'code': 'GEN'}, {'id': 'P02', 'uld': 'PMC', 'kg': 3250, 'h': 96, 'code': 'MACH'}, {'id': 'P03', 'uld': 'PMC', 'kg': 3040, 'h': 96, 'code': 'PER'}, {'id': 'P04', 'uld': 'PMC', 'kg': 1980, 'h': 96, 'code': 'TEXT'}, {'id': 'P05', 'uld': 'PMC', 'kg': 2270, 'h': 96, 'code': 'MACH'}, {'id': 'P06', 'uld': 'PMC', 'kg': 2320, 'h': 96, 'code': 'GEN', 'dest': 2}, {'id': 'P07', 'uld': 'PMC', 'kg': 2830, 'h': 96, 'code': 'MAIL'}, {'id': 'P08-2', 'uld': 'PMC', 'kg': 3290, 'h': 96, 'code': 'PER'}, {'id': 'P09-2', 'uld': 'PMC', 'kg': 2870, 'h': 96, 'code': 'TEXT'}, {'id': 'P10-2', 'uld': 'PMC', 'kg': 3750, 'h': 96, 'code': 'TEXT'}, {'id': 'P11', 'uld': 'PMC', 'kg': 2130, 'h': 96, 'code': 'TEXT'}, {'id': 'P12', 'uld': 'PMC', 'kg': 2570, 'h': 96, 'code': 'GEN'}])
+        ac = aircraft.for_plan(plan)
+        r = sequence.check_plan(ac, model.clean_plan(ac, plan))
+        self.assertTrue(r["ok"], r["problems"])
+        self.assertFalse([p for p in r["problems"] if "GET PAST" in p])
+        items = [{"id": "NEW", "cells": [("main", 4, "L")], "doors": ["nose", "side"], "rank": 1},
+                 {"id": "STAY", "cells": [("main", 3, "L")], "doors": ["nose", "side"], "rank": 2},
+                 {"id": "ABOARD", "cells": [("main", 9, "L")], "doors": ["side"], "rank": sequence.ABOARD_RANK}]
+        self.assertEqual(sequence.choose_doors(ac, items)["NEW"], "nose")
