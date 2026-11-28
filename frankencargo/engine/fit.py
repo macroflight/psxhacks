@@ -217,19 +217,20 @@ def target_arm(ac, cargo_kg, target_pct=None):
     return (ac.arm_of_pct(pct) * zfw - ac.dow_kg * ac.dow_arm) / cargo_kg
 
 
-def fit(ac, loads, rank=None, target_pct=None, late_policy=None):
+def fit(ac, loads, rank=None, target_pct=None, late_policy=None, rehandle=False):
     """{"placed": {load id: placement}, "unplaced": {load id: reason}}. rank (multi-stop): {load id: the leg it comes
     off after} -- loads for an earlier stop go nearest the doors, placed first, so the through cargo isn't in their
     way; how many of them go to the nose end rather than by the side door is tried a few ways (NOSE_BIASES), keeping
     the one where every leg's cargo balances best. target_pct: the ZFW CG to aim at (TARGET_ZFW_PCT; the planner's
-    forward/aft CG buttons aim elsewhere)."""
+    forward/aft CG buttons aim elsewhere). rehandle (Mats, 2026-11-28): cargo already aboard may be in a new load's way
+    (it comes off and goes back on), when nowhere reachable is left -- reachable places still come first."""
     rank = rank or {}
     if len(set(rank.values())) < 2:
-        return _fit(ac, loads, rank, 0, target_pct, late_policy)
+        return _fit(ac, loads, rank, 0, target_pct, late_policy, rehandle)
     by = {ld["id"]: ld for ld in loads}
     best = None
     for bias in NOSE_BIASES:
-        f = _fit(ac, loads, rank, bias, target_pct, late_policy)
+        f = _fit(ac, loads, rank, bias, target_pct, late_policy, rehandle)
         e = suffix_errors(ac, f["placed"], by, rank, target_pct)
         score = (len(f["unplaced"]), stuck_count(ac, f["placed"], rank), max(e) > 2 * ac.mac / 100, sum(e))
         if best is None or score < best[0]:
@@ -239,7 +240,7 @@ def fit(ac, loads, rank=None, target_pct=None, late_policy=None):
     return best[1]
 
 
-def _fit(ac, loads, rank, nose_bias, target_pct=None, late_policy=None):
+def _fit(ac, loads, rank, nose_bias, target_pct=None, late_policy=None, rehandle=False):
     rank = rank or {}
     last = max(rank.values(), default=1)
 
@@ -273,6 +274,12 @@ def _fit(ac, loads, rank, nose_bias, target_pct=None, late_policy=None):
             cs.sort(key=lambda c: (abs(c["arm"] - tgt) * ld["kg"] / 1000.0 + 50 * (len(c["positions"]) - 1),
                                    c["positions"]))
         cands[ld["id"]] = cs
+    if rehandle:
+        # (rehandling allowed) places walled in by the cargo aboard only after every reachable one
+        walls = {tuple(x) for ld in loads if ld.get("aboard") and ld["id"] in cands for x in cands[ld["id"]][0]["cells"]}
+        for ld in loads:
+            if not ld.get("aboard") and ld["id"] in cands and walls:
+                cands[ld["id"]].sort(key=lambda c: c["deck"] != "BULK" and stuck(ac, c, walls))
     todo = sorted((ld for ld in loads if ld["id"] in cands),
                   key=lambda ld: (not ld.get("pin"), not nose_only(cands[ld["id"]][0]), rank.get(ld["id"], last),
                                   not model.late(ld), -len(cands[ld["id"]][0]["positions"]), len(cands[ld["id"]]),
@@ -298,7 +305,8 @@ def _fit(ac, loads, rank, nose_bias, target_pct=None, late_policy=None):
         behind one for a later stop -- or (the next leg) behind cargo already aboard, which can't move."""
         if ld.get("pin"):
             return False                # (pinned where the crew wants it: a rehandling warning, not refused)
-        if aboard_ids and stuck(ac, c, {tuple(x) for j, cj in placed.items() if j in aboard_ids for x in cj["cells"]}):
+        if aboard_ids and not rehandle and \
+                stuck(ac, c, {tuple(x) for j, cj in placed.items() if j in aboard_ids for x in cj["cells"]}):
             return True
         if not multi:
             return False
@@ -367,7 +375,9 @@ def _fit(ac, loads, rank, nose_bias, target_pct=None, late_policy=None):
                         ahead.append(nose_path(c))
                     break
             else:
-                unplaced[ld["id"]] = "NO ROOM LEFT"
+                walled = aboard_ids and any(c["deck"] != "BULK" and not any(x in used for x in c["cells"]) and
+                                            not blocked(c) for c in cands[ld["id"]])
+                unplaced[ld["id"]] = "NO ROOM REACHABLE PAST THE CARGO ABOARD" if walled else "NO ROOM LEFT"
     by = {ld["id"]: ld for ld in loads}
     _balance(ac, placed, cands, by, ahead, blocked, rank=rank, target_pct=target_pct)
     if not rank or len(set(rank.values())) <= 1:
@@ -400,6 +410,12 @@ def _balance(ac, placed, cands, by, ahead, blocked, rounds=200, rank=None, targe
     movable = [i for i, c in placed.items() if not by[i].get("pin") and not nose_only(c) and c["deck"] != "BULK"
                and (late_ok or not model.late(by[i]))]
     multi = len(set(rank.values())) > 1
+    # (Mats, 2026-11-28: "insane that it first places a ULD there and then complains that it cannot be loaded") never
+    # moved where cargo already aboard (the next leg's through cargo, which can't move) is in its way at every door
+    aboard = {tuple(x) for i, c in placed.items() if by[i].get("aboard") for x in c["cells"]}
+
+    def walled(c):
+        return bool(aboard) and stuck(ac, c, aboard)
 
     def bad(where):
         """Multi-stop: how many loads are stuck behind cargo for a later stop with these placements changed."""
@@ -426,7 +442,7 @@ def _balance(ac, placed, cands, by, ahead, blocked, rounds=200, rank=None, targe
             kg = by[i]["kg"]
             free = used - set(cur["cells"])
             for c in cands[i]:
-                if c is cur or c["deck"] == "BULK" or any(x in free for x in c["cells"]) or blocked(c):
+                if c is cur or c["deck"] == "BULK" or any(x in free for x in c["cells"]) or blocked(c) or walled(c):
                     continue
                 e = cost({i: kg * (c["arm"] - cur["arm"])})
                 if e < err - 0.5 and (best is None or e < best[0]) and bad({i: c}) <= bad({i: cur}):
@@ -439,7 +455,7 @@ def _balance(ac, placed, cands, by, ahead, blocked, rounds=200, rank=None, targe
                     continue
                 ci2 = next((c for c in cands[i] if c["positions"] == cj["positions"]), None)
                 cj2 = next((c for c in cands[j] if c["positions"] == cur["positions"]), None)
-                if ci2 is None or cj2 is None:
+                if ci2 is None or cj2 is None or walled(ci2) or walled(cj2):
                     continue
                 e = cost({i: by[i]["kg"] * (ci2["arm"] - cur["arm"]), j: by[j]["kg"] * (cj2["arm"] - cj["arm"])})
                 if e < err - 0.5 and (best is None or e < best[0]) and \

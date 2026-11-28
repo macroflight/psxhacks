@@ -22,9 +22,10 @@
   <div id="mon-modal" class="mon-modal" hidden><div class="mon-dialog"><h2>The ground crew asks</h2><div id="mon-dialog-body"></div></div></div>
   {% endif %}
   <header class="cg-top">
-    <div><a href="{{ path_prefix }}/trip">&larr; Trip</a> · <a href="{{ path_prefix }}/manual" target="_blank">Help</a> · <span id="cg-role" class="cg-hint">{{ role_text }}</span></div>
+    <div><a href="{{ path_prefix }}/trip">&larr; Trip</a> · <span id="cg-role" class="cg-hint">{{ role_text }}</span></div>
     <h1>📦 <span id="cg-title">{{ sim_name }}</span> <span>{{ "stored 747-400F load plan" if config.mode == "template" else "747-400F load planning" }}</span></h1>
     {% if config.mode != "template" %}<a class="cg-monlink" href="{{ config.page }}/monitor" title="A big floor plan for keeping an eye on loading or unloading, e.g. on an iPad in landscape">Monitor view</a>{% endif %}
+    <a class="cg-help" href="{{ path_prefix }}/manual" target="_blank" title="frankencargo's manual (a new tab)">? Help</a>
     <div id="cg-status" class="cg-pill"></div>
   </header>
   <div id="cg-msg" class="cg-msg" hidden></div>
@@ -197,6 +198,7 @@
         <h2>Loads</h2>
         <span class="cg-tools">
           <select id="p-name"></select><button id="b-preset">Load preset</button>
+          <button id="b-fill" title="Keeps the loads already in the plan and fills the room left (reachable, safe, within the MZFW) with general cargo PMCs, main deck and holds">Fill with general cargo</button>
           <button id="b-add">Add load</button>
           <select id="p-special" title="CONAIR's own special cargo"></select><button id="b-special">Add CONAIR special</button>
           <button id="b-fwdcg" class="cg-quiet" title="Rearrange the loads for a ZFW CG as far forward as still checks out (each load pinned where it ends up)">Very forward CG</button><button id="b-aftcg" class="cg-quiet" title="Rearrange the loads for a ZFW CG as far aft as still checks out (each load pinned where it ends up)">Very aft CG</button><button id="b-undo" class="cg-quiet" title="Ctrl+Z">Undo</button>

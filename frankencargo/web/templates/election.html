@@ -20,7 +20,8 @@
     setInterval(function () {
       fetch("/role.json").then(function (r) { return r.json(); }).then(function (j) {
         document.getElementById("el-role").textContent = "Role: " + j.role;
-        if (j.role !== "unknown") location.href = "/";
+        // (over: this same page, now what it really is; from /election, the Trip's current leg)
+        if (j.role !== "unknown") { if (location.pathname === "/election") location.href = "/"; else location.reload(); }
       }).catch(function () {});
     }, 2000);
   </script>

@@ -94,12 +94,13 @@ def nose_gear_kg(ac, w, arm):
     return w * (ac.main_arm - arm) / (ac.main_arm - ac.nose_arm)
 
 
-def ground_check(ac, w, arm, tiedown=False):
-    """None if the aircraft stands safely on its nose gear (or the tiedown holds it), else why not."""
+def ground_check(ac, w, arm, tiedown=False, jack=False):
+    """None if the aircraft stands safely on its nose gear (or the tiedown holds it), else why not. jack: a nose gear
+    jack is under the nose axle (unloading with no safe order otherwise): the forward ground limit is relaxed."""
     nose = nose_gear_kg(ac, w, arm)
-    if nose > ac.max_nose_kg:
+    if nose > ac.max_nose_kg and not jack:
         return "NOSE GEAR OVERLOADED: %s KG (MAX %s)" % ("{:,}".format(round(nose)), "{:,}".format(ac.max_nose_kg))
-    if ac.pct_mac(arm) < ac.fwd_ground_pct:
+    if ac.pct_mac(arm) < ac.fwd_ground_pct and not jack:
         return "CG %.1f%% MAC FORWARD OF THE GROUND LIMIT %.1f" % (ac.pct_mac(arm), ac.fwd_ground_pct)
     if tiedown:
         if nose < -ac.tiedown_max:

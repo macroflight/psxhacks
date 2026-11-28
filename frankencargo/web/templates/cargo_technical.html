@@ -71,6 +71,7 @@
       <tr><td>Maximum static nose gear load</td><td class="r">{{ "{:,}".format(ac.max_nose_kg) }} kg (80,100 lb)</td><td><span class="src">SOURCE</span> <a href="#s2">2</a> Table 7.3 (at 873,000 lb MTW)</td></tr>
       <tr><td>CG not forward of (on the ground)</td><td class="r">{{ ac.fwd_ground_pct }} % MAC</td><td><span class="est">ESTIMATE</span></td></tr>
       <tr><td>A single load over 50,000 lb (22,680 kg) through the nose door needs a nose gear jack under the axle first; over 100,000 lb: coordinate with Boeing</td><td class="r">jack ~8-13 min</td><td><span class="src">SOURCE</span> <a href="#s1">1</a> -- the jack is modelled (time, LIR, loadsheet); a single load is at most {{ "{:,}".format(max_load) }} kg, so the Boeing case can't arise</td></tr>
+      <tr><td>Unloading with no order safe on the ground: a nose gear jack under the nose axle (forward ground limit and nose gear maximum relaxed) or, without a nose wheel tiedown at the airport, a temporary one (the tiedown limit)</td><td class="r">jack ~8-13 min, tiedown ~25-45 min</td><td><span class="est">ESTIMATE</span></td></tr>
     </table>
 
     <h2 id="positions">Positions</h2>
@@ -105,6 +106,7 @@
       <tr><th>Door</th><th>Size</th><th>Rules in use</th><th>Source</th></tr>
       <tr><td>Main deck cargo door (LH, row {{ lay.side_door.row }})</td><td>{{ lay.side_door.width }} x {{ lay.side_door.height }} in</td><td>loads up to {{ lay.side_door.max_len }} in long, shorter the wider they are (they must turn inside; thin ones up to {{ lay.side_door.thin_max_len }} in)</td><td>size <span class="src">SOURCE</span> <a href="#s5">5</a>; length rule <span class="est">ESTIMATE</span> (after the package tables)</td></tr>
       <tr><td>Nose door</td><td>{{ lay.nose_door.width }} x {{ lay.nose_door.height }} in</td><td>up to {{ lay.nose_door.height }} in high, {{ lay.nose_door.max_len }} in long</td><td><span class="src">SOURCE</span> <a href="#s5">5</a></td></tr>
+      <tr><td>Where the lower deck doors are (RH)</td><td>FWD at {{ lay.decks.FWD.rows[lay.decks.FWD.door_row].name }} (STA 615), AFT at {{ lay.decks.AFT.rows[lay.decks.AFT.door_row].name }} (STA 1865), bulk STA {{ lay.bulk_door.arm }}</td><td>the hold door's position is where its ULDs come in and go out</td><td><span class="src">SOURCE</span> <a href="#s3">3</a> (cargo door arrangement)</td></tr>
       <tr><td>Lower hold doors (RH)</td><td>{{ lay.lower_door.width }} x {{ lay.lower_door.height }} in</td><td>pallets and AKEs</td><td><span class="src">SOURCE</span> <a href="#s2">2</a></td></tr>
     </table>
     <table>

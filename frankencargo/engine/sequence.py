@@ -116,13 +116,13 @@ def _fuels(ac, plan, mode, final):
 STEER_PCT = 22.0          # the order keeps the CG near this as it goes, well inside the ground limits
 
 
-def _check(ac, cargo, fuels, tiedown):
+def _check(ac, cargo, fuels, tiedown, jack=False):
     """(how far the CG strays from STEER_PCT, % MAC, at worst; problem or None) over these fuel loads."""
     worst, problem = 0.0, None
     for f in fuels:
         w, arm = balance.weigh(ac, cargo, f)
         worst = max(worst, abs(ac.pct_mac(arm) - STEER_PCT))
-        p = balance.ground_check(ac, w, arm, tiedown)
+        p = balance.ground_check(ac, w, arm, tiedown, jack)
         if p and problem is None:
             problem = p
     return worst, problem
@@ -186,9 +186,13 @@ def find_order(ac, plan, items, before, mode, base=()):
     return None, deepest[0] or ("NO ORDER FOUND (SEARCH LIMIT)" if nodes[0] > MAX_NODES else "THE LOADS BLOCK EACH OTHER")
 
 
-def plan_order(ac, plan, placed):
+REHANDLE_MIN = 12                   # (estimate) a ULD aboard off and back in, strapped down again
+
+
+def plan_order(ac, plan, placed, rehandle=False):
     """The whole check for placed loads ({id: placement}, see fit): doors, order, the steps'
-    weights and CGs, and the final ZFW/TOW limits."""
+    weights and CGs, and the final ZFW/TOW limits. rehandle: cargo already aboard in a new load's way comes off first
+    and goes back in as part of the order (result "rehandle": those ids)."""
     by = {ld["id"]: ld for ld in plan["loads"]}
     rank = model.stop_rank(plan)
     items = []
@@ -201,17 +205,31 @@ def plan_order(ac, plan, placed):
     problems = ["%s CAN'T REACH ITS POSITION THROUGH ANY DOOR" % i for i, d in doors.items() if d is None]
     # (the next leg) cargo already aboard is in place: the order is only for the rest, starting from it
     aboard = [it for it in items if by[it["id"]].get("aboard")]
+    out = set()
+    if rehandle:
+        # what's in a new load's way comes off (and what's in its way, too), nearest the door first
+        way = lambda it: path(ac, it, doors[it["id"]]) if doors[it["id"]] else set()  # noqa: E731
+        todo = [it for it in items if not by[it["id"]].get("aboard")]
+        while todo:
+            it = todo.pop()
+            for a in aboard:
+                if a["id"] not in out and way(it) & {tuple(x) for x in a["cells"]}:
+                    out.add(a["id"])
+                    todo.append(a)
+        aboard = [it for it in aboard if it["id"] not in out]
     aboard_cells = {tuple(x) for it in aboard for x in it["cells"]}
     for it in items:
         if not by[it["id"]].get("aboard") and doors[it["id"]] and \
                 path(ac, it, doors[it["id"]]) & aboard_cells:
             problems.append("%s CAN'T GET PAST THE CARGO ALREADY ABOARD" % it["id"])
             doors[it["id"]] = None
-    items = [it for it in items if not by[it["id"]].get("aboard")]
+    items = [it for it in items if not by[it["id"]].get("aboard") or it["id"] in out]
     base = [(it["kg"], it["arm"]) for it in aboard]
     before = precedence(ac, [it for it in items if doors[it["id"]]], doors)
     items_ok = [it for it in items if doors[it["id"]]]
     result = {"doors": doors, "order": [], "restriction": None, "problems": problems, "steps": []}
+    if out:
+        result["rehandle"] = sorted(out)
     order, why = find_order(ac, plan, items_ok, before, "any", base=base)
     if order is None:
         result["restriction"] = "impossible"            # (no safe order at every fuel: a plan problem)
@@ -244,6 +262,56 @@ def plan_order(ac, plan, placed):
     return result
 
 
+LEFT_OUT = "NO ROOM: LEFT OUT (LATER IN THE LIST THAN WHAT FILLS THE AIRCRAFT)"
+
+
+def _by_priority(ac, plan, rank, tgt, late, f, r):
+    """(fit, plan_order result) with the longest start of the load list that all places with a safe order (cargo
+    aboard and pinned loads always in), then any later load that still fits on top, in list order; the rest unplaced
+    (LEFT_OUT). The given (f, r) if nothing better is found."""
+    from frankencargo.engine import fit
+    fixed = [ld for ld in plan["loads"] if ld.get("aboard") or ld.get("pin")]
+    free = [ld for ld in plan["loads"] if not (ld.get("aboard") or ld.get("pin"))]
+
+    def attempt(sub):
+        loads = [ld for ld in plan["loads"] if ld in fixed or ld in sub]       # (in the list's own order)
+        f2 = fit.fit(ac, loads, rank, target_pct=tgt, late_policy=late)
+        if any(ld["id"] in f2["unplaced"] for ld in sub):
+            return None
+        r2 = plan_order(ac, plan, f2["placed"])
+        return None if r2["restriction"] == "impossible" else (f2, r2)
+    lo, hi, best = 0, len(free), None
+    for k in range(len(free) - 1, max(-1, len(free) - 4), -1):      # (usually one or two too many: from the end first)
+        got = attempt(free[:k])
+        if got:
+            lo, best = k, got
+            break
+        hi = k
+    if best is None:
+        best = attempt([])
+        if best is None:
+            return f, r
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        got = attempt(free[:mid])
+        if got:
+            lo, best = mid, got
+        else:
+            hi = mid
+    sub = free[:lo]
+    for ld in free[lo + 1:]:                # (a later, smaller load may still fit on top)
+        got = attempt(sub + [ld])
+        if got:
+            sub, best = sub + [ld], got
+    f2, r2 = best
+    f2 = dict(f2, unplaced=dict(f2["unplaced"]))
+    for ld in free:
+        if ld not in sub:
+            f2["unplaced"][ld["id"]] = f["unplaced"].get(ld["id"]) if f["unplaced"].get(ld["id"]) not in (
+                None, "NO ROOM LEFT") else LEFT_OUT
+    return f2, r2
+
+
 def check_plan(ac, plan):
     """Fit and order a cleaned plan: {"placed": {id: placement}, "unplaced": {id: why}, ...plan_order's}."""
     from frankencargo.engine import fit
@@ -256,11 +324,39 @@ def check_plan(ac, plan):
         r = plan_order(ac, plan, f["placed"])
         if not r["problems"] or f["unplaced"]:
             break
+    if any(why == "NO ROOM LEFT" for why in f["unplaced"].values()):
+        # (Mats, 2026-11-28) the list order is the priority: the last load added never squeezes out one placed before
+        # (one ULD too many left the long through load out, and the layout flipped to one with no safe order) -- the
+        # loads latest in the list are what's left out
+        f, r = _by_priority(ac, plan, rank, tgt, "door" if policy == "door" else "balance", f, r)
+    walled = [i for i, why in f["unplaced"].items() if why == "NO ROOM REACHABLE PAST THE CARGO ABOARD"]
+    offer = None
+    if walled:
+        # (Mats, 2026-11-28) room only behind the cargo aboard: rehandling it (off and back on) costs loading time --
+        # the crew's choice (plan "rehandle_ok"), offered with what comes off and the time it takes
+        f2 = fit.fit(ac, plan["loads"], rank, target_pct=tgt, late_policy="door" if policy == "door" else "balance",
+                     rehandle=True)
+        r2 = plan_order(ac, plan, f2["placed"], rehandle=True)
+        more = [i for i in walled if i in f2["placed"]]
+        if more and r2.get("rehandle") and not r2["problems"]:
+            offer = {"loads": more, "aboard": r2["rehandle"], "minutes": REHANDLE_MIN * len(r2["rehandle"])}
+            if plan.get("rehandle_ok"):
+                f, r = f2, r2
     r["placed"] = {i: {"positions": c["positions"], "deck": c["deck"], "arm": round(c["arm"], 1), "doors": c["doors"],
                        "per_pos_kg": round(c["per_pos_kg"]), "cells": [list(x) for x in c["cells"]]}
                    for i, c in f["placed"].items()}
     r["unplaced"] = f["unplaced"]
     r["stops"], r["warnings"] = stop_summary(ac, plan, r)
+    if offer and plan.get("rehandle_ok"):
+        r["warnings"].append("REHANDLING %s TO LOAD %s: ABOUT %d MIN MORE (THE CREW'S CHOICE)" % (
+            " ".join(offer["aboard"]), " ".join(offer["loads"]), offer["minutes"]))
+    elif offer:
+        r["ask_rehandle"] = offer
+        r["problems"].append("CREW: %s FIT ONLY IF %s COME%s OFF AND GO%s BACK ON (ABOUT %d MIN MORE) -- ALLOW "
+                             "REHANDLING, OR LEAVE THEM OUT?" % (" ".join(offer["loads"]), " ".join(offer["aboard"]),
+                                                                 "S" if len(offer["aboard"]) == 1 else "",
+                                                                 "ES" if len(offer["aboard"]) == 1 else "",
+                                                                 offer["minutes"]))
     r["warnings"] += cg_cautions(ac, plan, r)
     moved = f.get("late_moved") or []
     if moved and policy is None:
@@ -293,6 +389,53 @@ def check_plan(ac, plan):
 
 
 FALLBACK_TARGETS = (22.0, 20.0, 26.0)
+
+
+def fill_general(ac, plan, fill_loads):
+    """(Mats, 2026-11-28) "Fill with general cargo": every load already in the plan stays (the crew's own, cargo
+    aboard); as many of fill_loads (in their order) are added as fit -- placed, within the MZFW, and no problem the plan
+    didn't have already. An id clash is renamed. Returns (plan, check_plan's result, the ids added)."""
+    ids = {ld["id"] for ld in plan["loads"]}
+    extra = []
+    for ld in fill_loads:
+        ld = dict(ld)
+        n = 2
+        while ld["id"] in ids or any(y["id"] == ld["id"] for y in extra):
+            ld["id"] = "%s-%d" % (str(ld["id"])[:9], n)
+            n += 1
+        extra.append(ld)
+    extra = extra[:max(0, model.MAX_LOADS - len(plan["loads"]))]
+    base = model.clean_plan(ac, dict(plan))
+    r0 = check_plan(ac, base)
+    had = set(r0["problems"])
+
+    def attempt(k):
+        p = model.clean_plan(ac, dict(plan, loads=list(plan["loads"]) + extra[:k]))
+        r = check_plan(ac, p)
+        good = not any(i in r["unplaced"] for i in (x["id"] for x in extra[:k])) and set(r["problems"]) <= had \
+            and all(i not in r["unplaced"] for i in ids if i not in r0["unplaced"])
+        return good, p, r
+    # what places at all, within the MZFW (in their order)
+    _, _, r_all = attempt(len(extra))
+    room = ac.mzfw - ac.dow_kg - sum(ld["kg"] for ld in base["loads"])
+    keep = []
+    for ld in extra:
+        if ld["id"] not in r_all["unplaced"] and ld["kg"] <= room:
+            keep.append(ld)
+            room -= ld["kg"]
+    extra = keep
+    lo, hi, best = 0, len(extra), (base, r0)
+    good, p, r = attempt(hi)
+    if good:
+        lo, best = hi, (p, r)
+    while hi - lo > 1:                  # (the most that still checks out: what fits is found by halving)
+        mid = (lo + hi) // 2
+        good, p, r = attempt(mid)
+        if good:
+            lo, best = mid, (p, r)
+        else:
+            hi = mid
+    return best[0], best[1], [x["id"] for x in extra[:lo]]
 
 
 def preset_around(ac, plan, preset_loads):
@@ -401,7 +544,9 @@ def stop_summary(ac, plan, r):
     doors = r.get("doors") or {}
     out, warn = [], []
     for k in range(1, len(st) - 1):
-        off = [i for i in r.get("order") or placed if i in placed and rank[i] == k]
+        # (through cargo already aboard -- not in the order -- that comes off here too)
+        order = [i for i in r.get("order") or [] if i in placed]
+        off = [i for i in [x for x in placed if x not in order] + order if rank[i] == k]
         stay = [i for i in placed if rank[i] > k]
         rehandle = set()
         for i in off:
@@ -428,7 +573,7 @@ def stop_summary(ac, plan, r):
     return out, warn
 
 
-def find_unload_order(ac, plan, items, fuels, tiedown, base=()):
+def find_unload_order(ac, plan, items, fuels, tiedown, base=(), jack=False):
     """(order or None, why not) -- an order to take these loads off ([{id, kg, arm, cells, door, late}]) in which
     nothing still aboard stands between a load and its door, and the aircraft stays safe on the ground at every step
     with these fuel loads (unloading the forward holds first is how a 747F sits on its tail). Last-on loads (perishables,
@@ -441,7 +586,7 @@ def find_unload_order(ac, plan, items, fuels, tiedown, base=()):
         for j, jt in by.items():
             if j != i and p & set(jt["cells"]):
                 before[i].add(j)
-    _, p = _check(ac, base + [(it["kg"], it["arm"]) for it in items], fuels, tiedown)
+    _, p = _check(ac, base + [(it["kg"], it["arm"]) for it in items], fuels, tiedown, jack)
     if p:
         return None, "AS IT STANDS: " + p
     t_end = time.monotonic() + MAX_SECONDS
@@ -459,7 +604,7 @@ def find_unload_order(ac, plan, items, fuels, tiedown, base=()):
             if not before[i] <= gone:
                 continue
             cargo = base + [(by[x]["kg"], by[x]["arm"]) for x in rest if x != i]
-            margin, p = _check(ac, cargo, fuels, tiedown)
+            margin, p = _check(ac, cargo, fuels, tiedown, jack)
             if p:
                 if len(gone) > deepest[1]:
                     deepest[0], deepest[1] = "AFTER %d OFF, TAKING %s OFF: %s" % (len(gone), i, p), len(gone)

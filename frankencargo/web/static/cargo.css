@@ -14,7 +14,7 @@
 .cg-proto a { color: #5c4400; }
 .cg-why { background: #fff4d6; color: #5c4400; padding: 10px 24px; border-bottom: 1px solid #e3cf8f; }
 .cg-msg { background: #fde3e1; color: #7a1610; padding: 10px 24px; border-bottom: 1px solid #f0b3ad; }
-.cg-main { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; padding: 16px 24px; max-width: 1700px; margin: auto; }
+.cg-main { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 16px; padding: 16px 24px; max-width: 1700px; margin: auto; }
 .cg-card { background: #fff; border: 1px solid #c9d2db; padding: 12px 16px; min-width: 0; }
 .cg-wide { grid-column: 1 / -1; }
 .cg-sbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; padding: 0 0 6px;
@@ -56,7 +56,9 @@
 .cg-plan .load.sel { stroke: #e0a800; stroke-width: 4; }
 .cg-plan .load-label { font-size: 11px; font-weight: 700; fill: #14202c; pointer-events: none; }
 .cg-plan .load-kg { font-size: 10px; fill: #14202c; pointer-events: none; }
-.cg-fields { display: grid; gap: 8px; margin-bottom: 14px; }
+.cg-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-bottom: 14px; }
+.cg-fields label { min-width: 0; }
+.cg-fields input:not([type=checkbox]), .cg-fields select { width: 100%; max-width: 100%; box-sizing: border-box; }
 .cg-fields label { display: grid; gap: 3px; font-size: 12px; color: #42536a; }
 .cg-fields label.cg-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #14202c; }
 .cg-fields input { font: inherit; padding: 6px 8px; border: 1px solid #9aa8b6; border-radius: 3px; }
@@ -161,6 +163,10 @@ table.cg-loads, table.cg-order { width: 100%; border-collapse: collapse; font-si
 .cg-door button { font-size: 11px; padding: 3px 8px; margin-top: 4px; }
 
 /* -- the monitor view (/cargo/<sim>/monitor): an iPad in landscape beside the sim (Mats) ------------------------- */
+/* (frankencargo) the Help button: easy to find on the dark header and on the Trip page */
+.cg-help { display: inline-block; background: #f5b301; color: #14283d !important; font-weight: 700; padding: 6px 14px;
+  border-radius: 16px; text-decoration: none; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+.cg-help:hover, .cg-help:focus { background: #ffc933; }
 .cg-monlink { color: #fff !important; border: 1px solid #b9cde2; padding: 6px 12px; border-radius: 3px; text-decoration: none; }
 .cg-monitor { overflow-x: hidden; -webkit-text-size-adjust: 100%; }
 .cg-monitor .cg-top, .cg-monitor .cg-proto, .cg-monitor .cg-why, .cg-monitor .cg-main > section:not(:first-child) { display: none !important; }

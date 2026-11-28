@@ -11,44 +11,69 @@
     .tr-box { background: #fff; border-radius: 8px; padding: 12px 16px; margin: 12px 0; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
     .tr-box form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
     .tr-note { color: #667; font-size: .9em; }
+    .tr-warn { background: #fff4d6; border: 1px solid #f5b301; border-radius: 6px; padding: 8px 12px; margin-bottom: 10px; }
+    .tr-kept { background: #e8f4ea; }
+    .tr-force { font-weight: 600; color: #8a4b00; }
+    .tr-head { display: flex; justify-content: space-between; align-items: center; }
+    .tr-leg { cursor: pointer; }
+    .tr-leg:hover, .tr-leg:focus { background: #eef3fb; outline: none; }
+    .tr-leg a { color: inherit; text-decoration: none; }
   </style>
 </head>
 <body class="cg-body">
   <main class="tr-main">
-    <div><a href="{{ path_prefix }}/manual" target="_blank">Help</a> · <span class="cg-hint">{{ role_text }}</span></div>
+    <div class="tr-head"><span class="cg-hint">{{ role_text }}</span>
+      <a class="cg-help" href="{{ path_prefix }}/manual" target="_blank" title="frankencargo's manual (a new tab)">? Help</a></div>
     <h1>📦 Trip {{ trip.route|join(" - ") }}</h1>
     <p>{% if trip.airline %}{{ airlines.get(trip.airline, trip.airline) }} ({{ trip.airline }}) · {% endif %}{{ trip.description }}
       {% if trip.completed_at %}<b>Completed {{ trip.completed_at }}Z.</b>{% endif %}</p>
     <div class="tr-box">
       <h2>Aircraft</h2>
+      {% if readonly %}
       <p>{{ aircraft.tail }} · 747-400F · empty weight {{ "{:,}".format(aircraft.dow_kg) }} kg · MZFW {{ "{:,}".format(aircraft.mzfw_kg) }} kg ·
         MTOW {{ "{:,}".format(aircraft.mtow_kg) }} kg</p>
-      <p class="tr-note">Changed on any leg's page (Aircraft) while nothing is loading or aboard.</p>
+      {% else %}
+      <form method="post" action="{{ path_prefix }}/trip/aircraft">
+        <label>Tail <input name="tail" value="{{ aircraft.tail }}" maxlength="10" size="8" required {% if busy %}disabled{% endif %}></label>
+        <span>747-400F</span>
+        <label>Empty weight <input name="dow_kg" type="number" value="{{ aircraft.dow_kg }}" min="{{ ranges.dow_kg[0] }}" max="{{ ranges.dow_kg[1] }}" step="1" style="width:7em" required {% if busy %}disabled{% endif %}> kg</label>
+        <label>MZFW <input name="mzfw_kg" type="number" value="{{ aircraft.mzfw_kg }}" min="{{ ranges.mzfw_kg[0] }}" max="{{ ranges.mzfw_kg[1] }}" step="1" style="width:7em" required {% if busy %}disabled{% endif %}> kg</label>
+        <label>MTOW <input name="mtow_kg" type="number" value="{{ aircraft.mtow_kg }}" min="{{ ranges.mtow_kg[0] }}" max="{{ ranges.mtow_kg[1] }}" step="1" style="width:7em" required {% if busy %}disabled{% endif %}> kg</label>
+        <button {% if busy %}disabled title="A leg is loading or has cargo aboard"{% endif %}>Change the aircraft</button>
+      </form>
+      {% endif %}
+      <p class="tr-note">Also on any leg's page (Aircraft). Not while a leg is loading or has cargo aboard. A changed weight
+        takes every planned leg not yet loaded back to draft: check its cargo still fits, and finish the plan again.</p>
     </div>
     <div class="tr-box">
       <h2>Legs</h2>
       <table class="tr-legs">
-        <thead><tr><th>Leg</th><th>Route</th><th>Callsign</th><th>Status</th><th>ULDs</th><th>From earlier legs</th><th>Payload</th><th></th></tr></thead>
+        <thead><tr><th>Leg</th><th>Route</th><th>Flight</th><th>Callsign</th><th>Status</th><th>ULDs</th><th>From earlier legs</th><th>Payload</th></tr></thead>
         <tbody>
         {% for f in flights %}
-          <tr><td>{{ f.leg }}{% if f.leg == current %} ◀{% endif %}</td><td>{{ f.dep }} - {{ f.arr }}</td><td>{{ f.callsign or "" }}</td>
+          <tr class="tr-leg" data-href="{{ path_prefix }}/leg/{{ f.leg }}" tabindex="0" title="Open leg {{ f.leg }}"><td><a href="{{ path_prefix }}/leg/{{ f.leg }}">{{ f.leg }}</a>{% if f.leg == current %} ◀{% endif %}</td><td>{{ f.dep }} - {{ f.arr }}</td><td>{{ f.flight or "" }}</td><td>{{ f.callsign or "" }}</td>
             <td>{{ "completed" if f.completed_at else f.status }}{% if f.status == "draft" and f.ok is sameas false %} (doesn't check out yet){% endif %}</td>
             <td>{{ f.loads }}</td><td>{{ f.through or "" }}</td>
-            <td>{% if f.payload_kg %}{{ "{:,}".format(f.payload_kg) }} kg{% endif %}</td>
-            <td><a href="{{ path_prefix }}/leg/{{ f.leg }}">Open</a></td></tr>
+            <td>{% if f.payload_kg %}{{ "{:,}".format(f.payload_kg) }} kg{% endif %}</td></tr>
         {% endfor %}
         </tbody>
       </table>
     </div>
+    {% if kept %}<div class="tr-box tr-kept">The previous Trip was kept as <code>{{ kept }}</code> (load it from there to
+      carry on with it).</div>{% endif %}
     <div class="tr-box">
       <h2>Save and load</h2>
       <form method="get" action="{{ path_prefix }}/trip.json"><button>Save the Trip to a file</button>
-        <span class="tr-note">Everything: legs, plans, loadings, logs (state {{ seq }}).</span></form>
+        <span class="tr-note">Everything: legs, plans, loadings, logs (state {{ seq }}), as
+          <code>{{ file_name }}</code>.</span></form>
       {% if not readonly %}
       <form method="post" action="{{ path_prefix }}/trip/upload" enctype="multipart/form-data" style="margin-top:10px">
         <input type="file" name="file" accept=".json,application/json" required>
-        <button {% if busy %}disabled title="A leg is loading or has cargo aboard"{% endif %}>Load a Trip from a file</button>
-        <span class="tr-note">Replaces this Trip. A loading under way in the file is taken back to its finished plan.</span>
+        <button>Load a Trip from a file</button>
+        {% if busy_text %}<label class="tr-force"><input type="checkbox" name="force" value="1" required> Load anyway:
+          {{ busy_text }}</label>{% endif %}
+        <span class="tr-note">Replaces this Trip (an unfinished one is kept in saved/ first). A loading under way in the
+          file is taken back to its finished plan.</span>
       </form>
       {% endif %}
       {% if path %}<p class="tr-note">Working copy: {{ path }}</p>{% endif %}
@@ -56,18 +81,36 @@
     {% if not readonly %}
     <div class="tr-box">
       <h2>New Trip</h2>
+      {% if busy_text %}
+      <div class="tr-warn">⚠ This Trip isn't finished: {{ busy_text }}. A new Trip stops that loading and forgets the
+        cargo aboard (the simulated aircraft starts empty; PSX's weights stay as they are, the crew's). frankencargo keeps
+        a copy of this Trip in saved/ first; <b>Save the Trip to a file</b> above to keep one yourself.</div>
+      {% endif %}
       <form method="post" action="{{ path_prefix }}/trip/new">
         <label>Route <input name="route" placeholder="ESSA-EHAM-KJFK" required maxlength="80"></label>
         <label>Airline <select name="airline"><option value="">--</option>
           {% for code, name in airlines.items() %}<option value="{{ code }}">{{ name }} ({{ code }})</option>{% endfor %}
         </select></label>
         <label>Description <input name="description" maxlength="120"></label>
-        <button {% if busy %}disabled title="A leg is loading or has cargo aboard"{% endif %}>New Trip</button>
+        {% if busy_text %}<label class="tr-force"><input type="checkbox" name="force" value="1" required> Start
+          anyway</label>{% endif %}
+        <button>New Trip</button>
       </form>
       <p class="tr-note">Two or more airports: a leg each between them. The airline is the Trip's, for every leg (each leg has
-        its own flight number and callsign). The aircraft stays as it is. Save this Trip first if you want to keep it.</p>
+        its own flight number and callsign). The aircraft stays as it is. An unfinished Trip is kept in saved/ (beside the
+        working copy) first.</p>
     </div>
     {% endif %}
   </main>
+  <script>
+    // a leg's whole row opens its page (a link in the first cell for a middle click or the keyboard)
+    document.querySelectorAll(".tr-leg").forEach(function (row) {
+      row.addEventListener("click", function (e) {
+        if (e.target.closest("a, button, input, select") || String(window.getSelection())) return;
+        if (e.ctrlKey || e.metaKey) window.open(row.dataset.href); else location.href = row.dataset.href;
+      });
+      row.addEventListener("keydown", function (e) { if (e.key === "Enter") location.href = row.dataset.href; });
+    });
+  </script>
 </body>
 </html>

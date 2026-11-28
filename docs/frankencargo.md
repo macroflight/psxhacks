@@ -31,8 +31,8 @@ and open <http://localhost:9758/>. Options:
 | `--no-psx` | No PSX connection: plan, and load the simulated aircraft only. |
 | `--standalone` | This frankencargo always runs the cargo: no election (see *Shared cockpit*). |
 | `--web-host`, `--web-port` | Where the web page listens (default 127.0.0.1:9758). `0.0.0.0` makes it reachable from other computers, e.g. an iPad: **there is no login**, anyone who reaches the port can change the Trip. |
-| `--trip FILE` | The working copy of the Trip (default `~/.cache/frankencargo/trip.json`), kept up to date while frankencargo runs: a restart carries on where it was, a loading under way included. |
-| `--name NAME` | This frankencargo's name, shown in the log, the changes and to the other instances (e.g. `CAPT`, `FO`). |
+| `--trip FILE` | The working copy of the Trip (default `~/.cache/frankencargo/trip.json`), kept up to date while frankencargo runs: a restart carries on where it was, a loading under way included. Beside it: `<file>.uuid` (this frankencargo's id) and `<file>.lock`. Two frankencargos can't share a Trip file: the second refuses to start, so two on one computer each need their own `--trip`. |
+| `--name NAME` | This frankencargo's name, shown in the log, the changes and to the other instances. By default its sim's name, which its frankenrouter tells it (frankencargo is meant to run on each sim, connected to that sim's router); `CREW` until then, and without a frankenrouter. |
 | `--log-dir`, `--debug` | Log files (`~/.cache/frankencargo/logs`, the last 10 kept) and debug logging. |
 
 frankencargo needs `jinja2` for its web pages (in `requirements.txt` as
@@ -43,18 +43,26 @@ optional: a sim that doesn't run frankencargo doesn't need it).
 A Trip is a route of two or more airports, a leg between each, flown by
 one aircraft for one airline (chosen when the Trip is made). Each leg has
 its own flight number and callsign (by default the airline's code plus the
-flight number, e.g. MPH126). The **Trip page** (`/trip`) lists the legs with their status
+flight number, e.g. MPH126). The **Trip page** (`/trip`) lists the legs with their flight number, callsign, status
 and payload, saves the whole Trip to a file, loads one from a file, and
 starts a new Trip. Only one Trip is loaded at a time; starting a new one or
-loading one from a file replaces it (save it first to keep it). Neither is
-possible while a leg is loading or has cargo aboard. A Trip loaded from a
-file with a loading under way comes back with that leg's plan finished but
-not loaded.
+loading one from a file replaces it. "Save the Trip to a file" names the
+file after the route, how far the Trip got and the time (e.g.
+`frankencargo-EHAM-VHHH-PANC-leg2-cargo-aboard-20261128T1612Z.json`), and
+frankencargo keeps a copy of an unfinished Trip under that name in `saved/`
+(beside the working copy) before replacing it. While a leg is loading or has
+cargo aboard, the page warns and "Start anyway" (or "Load anyway") has to be
+ticked: the loading stops, the cargo aboard is forgotten (the simulated
+aircraft starts empty; PSX's weights stay as they are, the crew's). A Trip
+loaded from a file with a loading under way comes back with that leg's plan
+finished but not loaded.
 
 The **aircraft** is part of the Trip: tail number, empty weight, maximum
-zero fuel weight and maximum take-off weight, changed on any leg's page
-(Aircraft) while nothing is loading or aboard. Every plan of the Trip is
-checked again with the new figures. There is no landing weight check: the
+zero fuel weight and maximum take-off weight, changed on the Trip page or
+on any leg's page (Aircraft) while nothing is loading or aboard. Every plan
+of the Trip is checked again with the new figures, and a changed weight
+takes every planned leg not yet loaded back to draft (its log says so): the
+crew checks its cargo can still be carried and finishes the plan again. There is no landing weight check: the
 flight planner sees to that.
 
 Each **leg's page** (`/leg/1`, `/leg/2` ...) is Flight Centre's Cargo page:
@@ -62,7 +70,7 @@ the floor plan with the CG, the flight data (flight number, callsign,
 supernumeraries, fuel remaining and planned), the loads with presets and
 CONAIR specials, the load order and CG chart, the loading panel, the LIR,
 the loadsheet and the unloading report. frankencargo's own manual
-(`/manual`, the page's Help link) and the technical data page (`/technical`)
+(`/manual`, the yellow Help button at the top of every page) and the technical data page (`/technical`)
 describe them.
 
 **Cargo for a later airport** (a ULD whose "off at" is a later stop of the
@@ -117,11 +125,14 @@ One of them, the **active** one, runs the cargo: it loads and unloads, and
 writes to PSX. The others are **passive**: their pages show the same Trip
 and their buttons work, but what they do is carried out by the active one.
 
-- **Election.** A frankencargo starts as "unknown" and its page says that
-  an election is in progress (done within a minute). Hearing an active one,
+- **Election.** A frankencargo starts as "unknown": every one of its pages
+  says that an election is in progress (done within a minute), and its log
+  says so too, then how the election ended. Hearing an active one,
   it becomes passive. If no active one has been heard for a minute, the one
   with the lowest id among those heard becomes active. If two are active,
-  the one with the higher id gives way.
+  the one with the higher id gives way. If a frankencargo hears another
+  one using its own id (a copied cache folder), it logs an error and takes a
+  new id.
 - **The Trip on every sim.** The active one sends the whole Trip every
   minute, and what changed as it happens (at most once a second). Each
   frankencargo keeps the Trip and saves it to its own working file. The

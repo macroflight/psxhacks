@@ -12,6 +12,7 @@ import logging
 import os
 import random
 import time
+import urllib.parse
 
 from aiohttp import web
 
@@ -24,6 +25,10 @@ log = logging.getLogger(__name__)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "web", "static")
+# what works during the election (everything else: the election page, or a 503)
+ELECTION_FREE = ("/election", "/role.json", "/favicon.ico")
+ELECTION_TEXT = ("Election in progress: this frankencargo is finding out who runs the cargo "
+                 "(up to a minute).")
 TEMPLATES = os.path.join(HERE, "web", "templates")
 SPECIAL = {"OUT": "OUTSIZE: extra tie-downs, check contour and floor loading",
            "HEA": "HEAVY: check floor loading and extra tie-downs",
@@ -41,6 +46,7 @@ BOEING_ZONES = {"nose": ("A1", "A2", "B1"), "forward": "CDEF", "wing": "GHJKL", 
 BOEING_KG = {"nose": 3720, "forward": 4808, "wing": 8210, "aft": 4808, "tail": 2041}
 MATCH = "aircraft"
 MATCH_TEXT = "Made up to match the aircraft's ZFW and CG (already flying)"
+FILL = "fill"           # "Fill with general cargo": the loads kept, the room left filled
 MAX_BODY = 4 * 1024 * 1024
 
 
@@ -118,7 +124,8 @@ class WebUI:  # pylint: disable=too-many-public-methods
         r = [web.get("/", self.index), web.get("/trip", self.trip_page),
              web.get("/trip/{x}", self.trip_page),
              web.post("/trip/new", self.trip_new), web.get("/trip.json", self.trip_download),
-             web.post("/trip/upload", self.trip_upload), web.get("/layout.json", self.layout),
+             web.post("/trip/upload", self.trip_upload),
+             web.post("/trip/aircraft", self.trip_aircraft), web.get("/layout.json", self.layout),
              web.get("/manual", self.manual), web.get("/technical", self.technical),
              web.get("/election", self.election), web.get("/role.json", self.role_json),
              web.get("/favicon.ico", self.favicon), web.static("/static", STATIC)]
@@ -271,14 +278,25 @@ class WebUI:  # pylint: disable=too-many-public-methods
         return web.Response(status=204)
 
     async def index(self, _request):
-        """Redirect to the election page or the current leg."""
-        if self.app.role() == "unknown":
-            raise web.HTTPFound("/election")
+        """Redirect to the current leg."""
         raise web.HTTPFound(f"/leg/{self.trip.current_leg():d}")
 
     async def election(self, _request):
         """Serve the election page."""
         return self.render("election.html", {"role": self.app.role(), "name": self.app.name})
+
+    @web.middleware
+    async def election_middleware(self, request, handler):
+        """While the election is on, every page is the election page (it reloads when it's over).
+
+        The page's own calls get a 503 (an open leg page then reloads, showing the election page).
+        """
+        if self.app.role() != "unknown" or request.path in ELECTION_FREE or \
+                request.path.startswith("/static/"):
+            return await handler(request)
+        if request.method == "GET" and "text/html" in request.headers.get("Accept", ""):
+            return await self.election(request)
+        raise web.HTTPServiceUnavailable(text=ELECTION_TEXT)
 
     async def role_json(self, _request):
         """Return this frankencargo's role and the Trip's state number."""
@@ -286,8 +304,6 @@ class WebUI:  # pylint: disable=too-many-public-methods
 
     async def leg_page(self, request, monitor=False):
         """Serve a leg's Cargo page."""
-        if self.app.role() == "unknown":
-            raise web.HTTPFound("/election")
         leg = self.leg_of(request)
         return self.render("cargo.html", {"sim_name": self.payload(leg)["flight"]["title"],
                                           "config": self.config(leg, monitor),
@@ -350,7 +366,7 @@ class WebUI:  # pylint: disable=too-many-public-methods
             "max_load": 40000,
             "stab_trim": loading.STAB_TRIM})
 
-    async def trip_page(self, _request):
+    async def trip_page(self, request):
         """Serve the Trip page."""
         flights = []
         for f in self.trip.flights:
@@ -368,7 +384,13 @@ class WebUI:  # pylint: disable=too-many-public-methods
                             "ok": res.get("ok")})
         return self.render("trip.html", {"airlines": model.AIRLINES, "trip": self.trip.data["trip"],
                                          "aircraft": self.trip.data["aircraft"],
+                                         "ranges": {"dow_kg": aircraft.DOW_RANGE,
+                                                    "mzfw_kg": aircraft.MZFW_RANGE,
+                                                    "mtow_kg": aircraft.MTOW_RANGE},
                                          "flights": flights, "busy": self.trip.busy(),
+                                         "busy_text": self.trip.busy_text(),
+                                         "kept": request.query.get("kept", "")[:300],
+                                         "file_name": self.trip.file_name(),
                                          "seq": self.trip.seq,
                                          "role_text": self.app.role_text(),
                                          "readonly": self.app.readonly(),
@@ -378,9 +400,6 @@ class WebUI:  # pylint: disable=too-many-public-methods
     async def trip_new(self, request):
         """Start a new Trip from the posted form."""
         self.need_writer()
-        if self.trip.busy():
-            raise web.HTTPConflict(
-                text="A leg is loading or has cargo aboard: finish that Trip first.")
         data = await request.post()
         try:
             new = trip_mod.new_trip(str(data.get("route") or ""), str(data.get("airline") or ""),
@@ -388,12 +407,20 @@ class WebUI:  # pylint: disable=too-many-public-methods
                                     self.trip.data["aircraft"])
         except trip_mod.TripError as e:
             raise web.HTTPBadRequest(text=str(e)) from e
-        await asyncio.to_thread(self.app.replace_trip, new)
-        raise web.HTTPFound("/trip")
+        return await self._replace(new, data)
+
+    async def _replace(self, new, form):
+        """Put the new Trip in place (form "force": even over a loading or cargo aboard)."""
+        try:
+            kept = await asyncio.to_thread(self.app.replace_trip, new, form.get("force") == "1")
+        except trip_mod.TripError as e:
+            raise web.HTTPConflict(text=str(e)) from e
+        # (the copy kept: said on the Trip page it returns to -- a passive one's too)
+        raise web.HTTPFound("/trip?" + urllib.parse.urlencode({"kept": kept}) if kept else "/trip")
 
     async def trip_download(self, _request):
-        """Return the Trip as a JSON file download."""
-        name = f"trip-{'-'.join(self.trip.route)}.json"
+        """Return the Trip as a JSON file download (a descriptive name: route, how far, when)."""
+        name = self.trip.file_name()
         return web.Response(text=json.dumps(self.trip.export(), indent=1),
                             content_type="application/json",
                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
@@ -401,9 +428,6 @@ class WebUI:  # pylint: disable=too-many-public-methods
     async def trip_upload(self, request):
         """Replace the Trip with an uploaded Trip file."""
         self.need_writer()
-        if self.trip.busy():
-            raise web.HTTPConflict(
-                text="A leg is loading or has cargo aboard: finish that Trip first.")
         data = await request.post()
         upload = data.get("file")
         raw = (upload.file.read(MAX_BODY + 1) if hasattr(upload, "file")
@@ -414,8 +438,7 @@ class WebUI:  # pylint: disable=too-many-public-methods
             new = trip_mod.from_file_data(json.loads(raw.decode("utf-8")))
         except (ValueError, UnicodeDecodeError, trip_mod.TripError) as e:
             raise web.HTTPBadRequest(text=f"Not a frankencargo Trip file: {e}") from e
-        await asyncio.to_thread(self.app.replace_trip, new)
-        raise web.HTTPFound("/trip")
+        return await self._replace(new, data)
 
     # -- planning ----------------------------------------------------------------------------
 
@@ -460,6 +483,16 @@ class WebUI:  # pylint: disable=too-many-public-methods
 
     def _preset(self, leg, version, name, by):
         f = self.trip.flight(leg)
+        if name == FILL:
+            # (Mats) the loads stay as they are; the room left is filled with general cargo PMCs
+            base = self.trip.clean(dict(f["plan"]), leg)
+            full = self.trip.with_aircraft(base, leg)
+            plan, _, added = sequence.fill_general(aircraft.for_plan(full), full,
+                                                   model.general_fill())
+            self._save_plan(leg, version, plan, by, why=[
+                "filled with general cargo: " + (" ".join(added) if added else "no room left")])
+            return (f"{len(added)} general cargo PMC added" if added
+                    else "No room left for more cargo.")
         if name == MATCH:
             plan, why = self._match_plan(f["plan"])
             self._save_plan(leg, version, plan, by,
@@ -692,17 +725,30 @@ class WebUI:  # pylint: disable=too-many-public-methods
         self.need_writer()
         leg = self.leg_of(request)
         body = await self.body(request)
-
-        def change():
-            with self.loader.lock:
-                self.trip.set_aircraft({k: body[k] for k in trip_mod.AIRCRAFT_FIELDS if k in body})
-                if getattr(self.app.virtual_link, "tail", None) is not None:
-                    self.app.virtual_link.tail = self.trip.data["aircraft"]["tail"]
-                    self.app.virtual_link.apply()
-            self.loader.sync_trip(1, self.user(request))
-            self.trip.save()
-        await self.run(change)
+        await self.run(self._set_aircraft, body, self.user(request))
         return web.json_response(self.payload(leg))
+
+    async def trip_aircraft(self, request):
+        """Change the Trip's aircraft from the Trip page's form."""
+        self.need_writer()
+        form = await request.post()
+        d = {k: str(form[k]).strip() for k in trip_mod.AIRCRAFT_FIELDS
+             if str(form.get(k) or "").strip()}
+        # (a refusal: 409, its reason)
+        await self.run(self._set_aircraft, d, self.user(request))
+        raise web.HTTPFound("/trip")
+
+    def _set_aircraft(self, body, by):
+        """Set the aircraft (a leg's page or the Trip page); return the legs back to draft."""
+        with self.loader.lock:
+            back = self.trip.set_aircraft(
+                {k: body[k] for k in trip_mod.AIRCRAFT_FIELDS if k in body})
+            if getattr(self.app.virtual_link, "tail", None) is not None:
+                self.app.virtual_link.tail = self.trip.data["aircraft"]["tail"]
+                self.app.virtual_link.apply()
+        self.loader.sync_trip(1, by)
+        self.trip.save()
+        return back
 
     async def printer_post(self, request):
         """Set which message kinds the printer leaves out."""

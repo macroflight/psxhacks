@@ -323,6 +323,19 @@ class Node:  # pylint: disable=too-many-instance-attributes
         """Return our role."""
         return self.election.role
 
+    def new_identity(self, kind="?"):
+        """Take a new uuid: another frankencargo was heard with ours."""
+        old, self.me = self.me, new_uuid()
+        self.election.me = self.me
+        self.election.peers.pop(old, None)
+        log.error("frankencargo: another frankencargo uses our id %s (heard its %s): taking a new "
+                  "id, %s. Two frankencargos must not share a Trip file or its .uuid file.",
+                  old[:8], kind, self.me[:8])
+        saver = getattr(self.app, "uuid_changed", None)
+        if saver is not None:
+            saver(self.me)
+        self.hello_at = -1e9            # (say hello under the new id at once)
+
     # -- sending ---------------------------------------------------------------------------
 
     def send(self, kind, payload):
@@ -392,6 +405,10 @@ class Node:  # pylint: disable=too-many-instance-attributes
             return
         who, kind, payload = m
         if who == self.me:
+            # No router or PSX sends our own messages back to us: another frankencargo has our
+            # uuid (a copied cache folder; or the same uuid file). Each would take the other's
+            # messages for its own echo, and both run the cargo. We take a new uuid.
+            self.new_identity(kind)
             return
         self.election.seen(who)
         try:

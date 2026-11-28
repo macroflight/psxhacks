@@ -159,7 +159,8 @@ def from_file_data(data):
         if (not isinstance(f, dict) or f.get("status") not in STATUSES or
                 not isinstance(f.get("plan"), dict)):
             raise TripError("a flight in the Trip isn't valid")
-        if f["status"] == "loading":
+        if f["status"] in ("loading", "aborted"):
+            # (an aborted leg -- frankencargo before 0.1.0's fix -- is finished again too)
             f["status"], f["loading"] = "finished", None
         f.setdefault("events", [])
         f.setdefault("next_event", 1 + max([e.get("id", 0) for e in f["events"]] or [0]))
@@ -172,7 +173,7 @@ def from_file_data(data):
     return data
 
 
-class Trip:
+class Trip:  # pylint: disable=too-many-public-methods
     """The Trip in memory, its file, and the changes to it.
 
     `data` is the whole Trip (see new_trip).
@@ -286,23 +287,59 @@ class Trip:
         return any(f["status"] == "loading" or (f["status"] == "done" and not f.get("completed_at"))
                    for f in self.flights)
 
+    def busy_text(self):
+        """Say what a new Trip would throw away (a loading under way, cargo aboard), or None."""
+        for f in self.flights:
+            route = "-".join(flight_stops(self.route, f["leg"])[:2])
+            if f["status"] == "loading":
+                return f"leg {f['leg']} ({route}) is loading"
+            if f["status"] == "done" and not f.get("completed_at"):
+                return f"leg {f['leg']} ({route}) has its cargo aboard"
+        return None
+
+    def file_name(self, when=None):
+        """Return a descriptive file name for this Trip: route, how far it got, the time (UTC)."""
+        when = time.strftime("%Y%m%dT%H%MZ", time.gmtime(when))
+        state = "completed" if self.data["trip"].get("completed_at") else None
+        for f in self.flights:
+            if state:
+                break
+            if f["status"] == "loading":
+                state = f"leg{f['leg']}-loading"
+            elif f["status"] == "done" and not f.get("completed_at"):
+                state = f"leg{f['leg']}-cargo-aboard"
+        if state is None:
+            done = [f["leg"] for f in self.flights if f.get("completed_at")]
+            state = f"leg{max(done)}-completed" if done else "planning"
+        return f"frankencargo-{'-'.join(self.route)}-{state}-{when}.json"
+
     def set_aircraft(self, d):
         """Set the aircraft's tail number and weights (not while loading or with cargo aboard).
 
-        Every draft and finished plan is checked again (a finished one that no longer checks out
-        is back to draft).
+        Every draft and finished plan is checked again. When a weight changes, every finished
+        (planned, not yet loaded) leg is back to draft: the crew checks the cargo can still be
+        carried, and finishes the plan again. Return those legs.
         """
         if self.busy():
             raise TripError(
                 "The aircraft's data can't change while loading or with cargo aboard.")
-        self.data["aircraft"] = clean_aircraft(d, self.data["aircraft"])
+        old = self.data["aircraft"]
+        new = clean_aircraft(d, old)
+        weights = [k for k in ("dow_kg", "mzfw_kg", "mtow_kg") if new[k] != old[k]]
+        self.data["aircraft"] = new
+        back = []
         for f in self.flights:
             if f["status"] in ("draft", "finished"):
                 f["plan"] = self.clean(f["plan"], f["leg"])
                 f["result"] = self.check(f["plan"])
-                if f["status"] == "finished" and not f["result"]["ok"]:
+                if f["status"] == "finished" and (weights or not f["result"]["ok"]):
                     f["status"] = "draft"
+                    f["version"] = f.get("version", 1) + 1
+                    back.append(f["leg"])
+                    self.log(f["leg"], "aircraft", "AIRCRAFT WEIGHTS CHANGED: PLAN BACK TO "
+                             "DRAFT, CHECK IT AND FINISH IT AGAIN")
         self.changed(now=True)
+        return back
 
     def with_aircraft(self, plan, leg):
         """Return a plan with the Trip's aircraft weights and the leg's stops.

@@ -633,7 +633,7 @@
 # docs/frankencargo.md. Needs the jinja2 package (requirements.txt).
 # ---------------------------------------------------------------------------
 #$StartFrankencargo   = $true   # FrankenCargo
-#$FrankencargoOptions = @("--name=CAPT")
+#$FrankencargoOptions = @("--name=CAPT")   # (default: the sim's name, from its frankenrouter)
 #$FrankencargoRepo    = $null
 
 

@@ -11,6 +11,7 @@ See docs/frankencargo.md.
 import argparse
 import asyncio
 import copy
+import json
 import logging
 import os
 import sys
@@ -21,6 +22,7 @@ from aiohttp import web
 import aiohttp
 
 from frankencargo import cluster, links, trip as trip_mod
+from frankencargo.engine import aircraft, virtual  # pylint: disable=no-name-in-module
 from frankencargo.loader import Loader
 from psxhacks_version import get_version
 
@@ -68,8 +70,11 @@ class App:  # pylint: disable=too-many-instance-attributes
     def __init__(self, args):
         """Open the working Trip and set up the loader and the aircraft links."""
         self.args = args
-        self.name = args.name
+        # --name, else our sim's name once our frankenrouter has told us (YOUAREON), else CREW
+        self.name = args.name or "CREW"
         self.version = VERSION
+        self.trip_lock = self.lock_trip(args.trip)
+        self.uuid_path = None
         self.trip = self._open_trip(args.trip)
         self.virtual_link = links.VirtualLink(self.trip.data.get("virtual"),
                                               self.trip.data["aircraft"]["tail"])
@@ -85,24 +90,66 @@ class App:  # pylint: disable=too-many-instance-attributes
         self.node = cluster.Node(self, self._uuid(args.trip), standalone=standalone)
         if self.psx_link is not None:
             self.psx_link.addon_handlers.append(self.node.received)
+            if not args.name:
+                self.psx_link.sim_name_handlers.append(self._sim_named)
+        self.role_was = self.node.role
         self.set_role(self.node.role, quiet=True)
+        if self.node.role == "unknown":
+            logging.info("Election in progress: listening for other frankencargos for up to "
+                         "%d s before taking a role (its web pages say so meanwhile)",
+                         cluster.ELECTION_S)
         self.session = None             # aiohttp client session: the active one carries out actions
 
-    @staticmethod
-    def _uuid(trip_path):
-        """Return this frankencargo's uuid, kept next to its Trip file (same after a restart)."""
-        path = os.path.join(os.path.dirname(os.path.abspath(trip_path)), "uuid")
+    def _sim_named(self, name):
+        """Take our sim's name (from our frankenrouter) as this frankencargo's name."""
+        self.name = name
+        logging.info("This frankencargo's name: %s (its sim's)", name)
+
+    def _uuid(self, trip_path):
+        """Return this frankencargo's uuid, kept in <trip>.uuid (the same after a restart)."""
+        self.uuid_path = os.path.abspath(trip_path) + ".uuid"
         try:
-            with open(path, encoding="utf-8") as f:
+            with open(self.uuid_path, encoding="utf-8") as f:
                 me = f.read().strip()
             cluster.uuid.UUID(me)
             return me
         except (OSError, ValueError):
             me = cluster.new_uuid()
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(me + "\n")
+            self.uuid_changed(me)
             return me
+
+    def uuid_changed(self, me):
+        """Keep our (new) uuid in <trip>.uuid."""
+        try:
+            os.makedirs(os.path.dirname(self.uuid_path), exist_ok=True)
+            with open(self.uuid_path, "w", encoding="utf-8") as f:
+                f.write(me + "\n")
+        except OSError as e:
+            logging.error("Couldn't save our id in %s: %s", self.uuid_path, e)
+
+    @staticmethod
+    def lock_trip(trip_path):
+        """Hold <trip>.lock for this process's lifetime; exit if another frankencargo holds it.
+
+        Two frankencargos on one Trip file would overwrite each other's Trip (and once shared a
+        uuid: both ran the cargo).
+        """
+        path = os.path.abspath(trip_path) + ".lock"
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        f = open(path, "a+", encoding="utf-8")  # pylint: disable=consider-using-with
+        try:
+            if sys.platform == "win32":
+                import msvcrt  # pylint: disable=import-outside-toplevel,import-error
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl  # pylint: disable=import-outside-toplevel,import-error
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            f.close()
+            sys.exit(f"frankencargo: another frankencargo already uses the Trip file {trip_path}. "
+                     "Give each one its own (--trip), e.g. when two run on one computer.")
+        return f
 
     @staticmethod
     def _open_trip(path):
@@ -117,6 +164,10 @@ class App:  # pylint: disable=too-many-instance-attributes
                 # finished plan (for a Trip loaded from a user's file); the working copy's loading
                 # is resumed, not reset (a restart mid-loading had to be cleared to load again)
                 trip_mod.from_file_data(copy.deepcopy(t.data))
+                for f in t.flights:         # (aborted legs, before the fix: finished again)
+                    if f["status"] == "aborted" and not f.get("completed_at"):
+                        f["status"], f["loading"] = "finished", None
+                        t.changed()
                 logging.info("Trip %s from %s (state %d)", "-".join(t.route), path, t.seq)
                 return t
             except (OSError, ValueError, trip_mod.TripError) as e:
@@ -153,8 +204,9 @@ class App:  # pylint: disable=too-many-instance-attributes
     def set_role(self, role, quiet=False):
         """Take on a role: the active (or standalone) one runs the loader and writes to PSX."""
         if not quiet:
-            logging.warning("frankencargo is now %s", role.upper())
+            self._log_role(self.role_was, role)
             self.node.hello()
+        self.role_was = role
         writer = role in ("active", "standalone")
         if self.psx_link is not None:
             self.psx_link.writer = writer
@@ -171,6 +223,27 @@ class App:  # pylint: disable=too-many-instance-attributes
         if role == "passive":
             with self.loader.lock:
                 self.loader.live = self.loader.watch = None
+
+    def _log_role(self, old, new):
+        """Log a role change in words: the election's outcome, a takeover or giving way."""
+        e = self.node.election
+        peer = e.active_peer()
+        other = (e.peers.get(peer) or {}).get("name") or (peer or "")[:8]
+        if old == "unknown":
+            if new == "passive":
+                logging.info("Election over: this frankencargo is PASSIVE, %s runs the cargo",
+                             other)
+            else:
+                logging.info("Election over: this frankencargo is ACTIVE and runs the cargo "
+                             "(no other one is running it)")
+        elif old == "passive" and new == "active":
+            logging.warning("No active frankencargo heard for a minute: this one takes over, "
+                            "ACTIVE")
+        elif old == "active" and new == "passive":
+            logging.info("Another frankencargo (%s) also runs the cargo: this one gives way, "
+                         "PASSIVE", other)
+        else:
+            logging.info("This frankencargo is now %s", new.upper())
 
     def _use_link_of_trip(self):
         self.link = self.virtual_link
@@ -269,9 +342,43 @@ class App:  # pylint: disable=too-many-instance-attributes
         self.trip.data["simulated"] = bool(simulated)
         self.trip.changed(now=True)
 
-    def replace_trip(self, data):
-        """Put a new Trip (new, or loaded from a file) in place of this one, same working file."""
+    def keep_copy(self):
+        """Keep a copy of the Trip in saved/ beside the working file, under a descriptive name.
+
+        Return its path (None if it couldn't be written).
+        """
+        folder = os.path.join(os.path.dirname(os.path.abspath(self.args.trip)), "saved")
+        path = os.path.join(folder, self.trip.file_name())
+        try:
+            os.makedirs(folder, exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(self.trip.export(), f, indent=1)
+        except OSError as e:
+            logging.error("Couldn't keep a copy of the Trip in %s: %s", path, e)
+            return None
+        logging.info("Trip kept as %s", path)
+        return path
+
+    def replace_trip(self, data, force=False):
+        """Put a new Trip (new, or loaded from a file) in place of this one, same working file.
+
+        force: even while a leg is loading or has cargo aboard -- the loading stops, the cargo
+        aboard is forgotten (the simulated aircraft starts empty; PSX's weights are the crew's),
+        and the old Trip is kept in saved/ first. Return that copy's path, or None.
+        """
+        kept = None
         with self.loader.lock:
+            busy = self.trip.busy_text()
+            if busy and not force:
+                raise trip_mod.TripError(
+                    f"{busy[0].upper()}{busy[1:]}: start anyway to replace it.")
+            if busy or not self.trip.data["trip"].get("completed_at"):
+                kept = self.keep_copy()
+            if busy:
+                logging.warning("Trip replaced while %s: that loading is stopped", busy)
+                self.loader.live = self.loader.watch = None
+                fuel = self.virtual_link.v.get("fuel_kg", 0.0)
+                self.virtual_link.v = virtual.new(aircraft.load(), fuel, time.time())
             data["seq"] = self.trip.seq + 1             # (newer than anything an instance holds)
             new = trip_mod.Trip(data, self.trip.path)
             self.trip = new
@@ -281,6 +388,7 @@ class App:  # pylint: disable=too-many-instance-attributes
             self.virtual_link.apply()
             new.changed(now=True)
         logging.info("Trip replaced: %s", "-".join(new.route))
+        return kept
 
     # -- running -------------------------------------------------------------------------------
 
@@ -310,7 +418,7 @@ class App:  # pylint: disable=too-many-instance-attributes
         ui = WebUI(self)
         self.ui = ui  # pylint: disable=attribute-defined-outside-init
         app = web.Application(client_max_size=4 * 1024 * 1024,
-                              middlewares=[self.passive_middleware])
+                              middlewares=[ui.election_middleware, self.passive_middleware])
         app.add_routes(ui.routes())
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
@@ -378,8 +486,9 @@ def main():
                         help="Address the web UI listens on "
                         "(0.0.0.0: every network interface; no login!)")
     parser.add_argument("--web-port", type=int, default=9758, help="Port of the web UI")
-    parser.add_argument("--name", default="CREW",
-                        help="This frankencargo's name, shown in the log and changes")
+    parser.add_argument("--name",
+                        help="This frankencargo's name, shown in the log and changes (default: "
+                        "its sim's name, from its frankenrouter; CREW without one)")
     parser.add_argument("--psx-host", default="127.0.0.1", help="PSX (or frankenrouter) host")
     parser.add_argument("--psx-port", type=int, default=10747, help="PSX (or frankenrouter) port")
     parser.add_argument("--psx-port-override", type=int, default=None,

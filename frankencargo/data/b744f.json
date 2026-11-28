@@ -1,5 +1,5 @@
 {
-  "_note": "Boeing 747-400F for Flight Centre's cargo load planner. FLIGHT SIMULATION ONLY, NOT approved for real weight and balance. Balance arms (B.A., inches; nose ~B.A. 90), position boundaries, contours and doors after Boeing's 747-400F Weight and Balance Control and Loading Manual excerpts (NTSB docket DCA13MA120) and the 747-400 ACAP (D6-58326-1 Rev F); weights from the ACAP (MZFW 610,000 lb standard). LEMAC derived (main gear centroid ~44.5% MAC); main deck position limits by zone from Boeing's StartupBoeing 747-400F sheet (nose 3,720 / forward 4,808 / over the wing 8,210 / aft 4,808 / tail 2,041 kg per 96x125 position; which rows are in which zone is our estimate: nose A1-B1, forward C-F, wing G-L, aft M-S, tail T); ULD max gross weights: PMC 6,804 kg (Atlas Air), PAG 6,033, PGA 11,340, AKE 1,588 (IATA ratings, estimates); lower deck arms and the empty CG are estimates. Max static nose gear load 80,100 lb (36,350 kg): 747-400F at 873,000 lb MTW, ACAP Table 7.3. Lengths in inches, weights in kg. Fuel: PSX's tank capacities and its CG shift per tank group (fuel.psx_shift, psxhacks' stack measurements 2026-11-27); the tank arms below are the older weighted-average estimates, no longer used for the CG.",
+  "_note": "Boeing 747-400F for Flight Centre's cargo load planner. FLIGHT SIMULATION ONLY, NOT approved for real weight and balance. Balance arms (B.A., inches; nose ~B.A. 90), position boundaries, contours and doors after Boeing's 747-400F Weight and Balance Control and Loading Manual excerpts (NTSB docket DCA13MA120) and the 747-400 ACAP (D6-58326-1 Rev F); weights from the ACAP (MZFW 610,000 lb standard). LEMAC derived (main gear centroid ~44.5% MAC); main deck position limits by zone from Boeing's StartupBoeing 747-400F sheet (nose 3,720 / forward 4,808 / over the wing 8,210 / aft 4,808 / tail 2,041 kg per 96x125 position; which rows are in which zone is our estimate: nose A1-B1, forward C-F, wing G-L, aft M-S, tail T); ULD max gross weights: PMC 6,804 kg (Atlas Air), PAG 6,033, PGA 11,340, AKE 1,588 (IATA ratings, estimates); lower deck arms and the empty CG are estimates; the lower deck doors (RH) at STA 615 (FWD, by 12P), 1865 (AFT, by 42P) and 2007 (bulk), Boeing's StartupBoeing 747-400F cargo door arrangement. Max static nose gear load 80,100 lb (36,350 kg): 747-400F at 873,000 lb MTW, ACAP Table 7.3. Lengths in inches, weights in kg. Fuel: PSX's tank capacities and its CG shift per tank group (fuel.psx_shift, psxhacks' stack measurements 2026-11-27); the tank arms below are the older weighted-average estimates, no longer used for the CG.",
   "name": "747-400F",
   "dow_kg": 166500,
   "dow_arm": 1352,
@@ -216,7 +216,7 @@
     "holds": [
       {
         "hold": "FWD",
-        "door_row": "21P",
+        "door_row": "12P",
         "rows": [
           {
             "row": "11P",
@@ -247,7 +247,7 @@
       },
       {
         "hold": "AFT",
-        "door_row": "32P",
+        "door_row": "42P",
         "rows": [
           {
             "row": "31P",
@@ -293,7 +293,8 @@
     "max": 3400,
     "door": {
       "width": 48,
-      "height": 44
+      "height": 44,
+      "arm": 2007
     }
   },
   "fuel": {

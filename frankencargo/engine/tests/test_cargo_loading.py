@@ -251,6 +251,12 @@ class TestLoading(unittest.TestCase):
         self.assertFalse(loading.tipped(AC, plan, res, st, None))            # (fuel unknown: no verdict)
         st["strut"] = True
         self.assertFalse(loading.tipped(AC, plan, res, st, 0))
+        # (psxhacks' fuzzing) a nose wheel tiedown holds it down -- up to what it can take
+        st["strut"] = False
+        plan["tiedown"] = True
+        self.assertFalse(loading.tipped(AC, plan, res, st, 0))
+        with mock.patch.object(AC, "tiedown_max", 1):
+            self.assertTrue(loading.tipped(AC, plan, res, st, 0))
 
     def test_event_times(self):
         plan, res = make([pmc(1, "CL")])
@@ -350,7 +356,9 @@ class TestStuckLoading(unittest.TestCase):
         rng = random.Random(1)
         with mock.patch.multiple(loading, NO_SHOW=0, STUCK=0, LOADER_BREAKS=0, WEIGHT_OFF=0, PAPERWORK=0, EXTRA=0), \
                 mock.patch.object(loading, "_safe", fake_safe), \
-                mock.patch.object(loading.sequence, "find_order", fake_order):
+                mock.patch.object(loading.sequence, "find_order", fake_order), \
+                mock.patch.object(loading, "_in_the_way", lambda *a: []):
+            # (the fake re-sequence puts the first ULD last, behind the others: not the path check's business here)
             st = loading.start(AC, plan, res, 0.0, rng)
             evs = run(plan, res, st, rng, decide=lambda st_: "leave")
         return st, evs, first
@@ -459,6 +467,123 @@ class TestTeamsAndTrouble(unittest.TestCase):
         self.assertTrue(any("HEAVIER THAN DECLARED, AND NOW ZFW OVER THE MAXIMUM" in t for t in texts))
         self.assertTrue(any(t.startswith("LOADMASTER DECIDED (FLIGHT LOADMASTER)") and "TAKE IT OFF" in t for t in texts))
         self.assertTrue(st["offloaded"])
+
+
+class TestDoorsReopen(unittest.TestCase):
+    """(psxhacks' fuzzing, 2026-11-28) a late ULD re-planned to a door that had closed: P11 sat in the closed side
+    door's queue and the loading never ended."""
+
+    def test_a_closed_door_with_something_queued_opens_again(self):
+        plan, res = make([pmc(i) for i in range(4)])
+        rng = random.Random(1)
+        with mock.patch.multiple(loading, NO_SHOW=0, STUCK=0, LOADER_BREAKS=0, WEIGHT_OFF=0, PAPERWORK=0, EXTRA=0):
+            st = loading.start(AC, plan, res, 0.0, rng)
+            run(plan, res, st, rng)
+            self.assertEqual(st["phase"], "done")
+            i = res["order"][-1]                     # (as if it were still to come by the closed door)
+            st["aboard"].pop(i)
+            st.get("securing", {}).pop(i, None)
+            door = res["doors"][i]
+            st["doors"][door]["queue"] = [i]
+            st["phase"] = "loading"
+            evs = run(plan, res, st, rng, until=st["t"] + 4 * 3600)
+        self.assertTrue(any("TO BE OPENED AGAIN FOR " + i in t for _, t in evs))
+        self.assertIn(i, st["aboard"])
+        self.assertEqual(st["phase"], "done")
+
+    def test_a_door_done_with_nothing_timed_to_come_still_closes(self):
+        # (seed 2) "leave it behind" emptied the nose door's queue with nothing else pending: it stayed open for ever
+        plan, res = make([pmc(i) for i in range(2)])
+        st = loading.start(AC, plan, res, 0.0, random.Random(1))
+        for d in st["doors"].values():
+            d.update(state="open", loader=True, queue=[], job=None, until=None, open_at=None, after_side=False)
+        st["aboard"] = {i: True for i in res["order"]}
+        st["phase"] = "loading"
+        evs = loading.tick(AC, plan, res, st, 10.0, random.Random(1))
+        self.assertTrue(any("CLOSING" in t for _, t in evs))
+        run(plan, res, st, random.Random(1), until=3600)
+        self.assertEqual(st["phase"], "done")
+
+    def test_later_stops_first_never_waits_in_a_circle(self):
+        # (seeds 4/6/9/10) each door's next waited for later-stop cargo behind the other door's next: nothing moved
+        st = {"late": {}, "doors": {
+            "side": {"state": "open", "loader": True, "queue": ["A1", "A2"]},
+            "nose": {"state": "open", "loader": True, "queue": ["B1", "B2"]}}}
+        rank = {"A1": 1, "A2": 2, "B1": 1, "B2": 2}
+        self.assertFalse(loading._later_first(st, rank, "side", "A1"))
+        self.assertFalse(loading._later_first(st, rank, "nose", "B1"))
+        st["doors"]["nose"]["queue"] = ["B2", "B1"]                    # (later-stop cargo next at the nose door)
+        self.assertTrue(loading._later_first(st, rank, "side", "A1"))
+        self.assertFalse(loading._later_first(st, rank, "nose", "B2"))
+
+    def test_a_replan_to_a_door_not_used_yet_opens_it(self):
+        plan, res = make([pmc(i) for i in range(4)])
+        st = loading.start(AC, plan, res, 0.0, random.Random(1))
+        unused = next(d for d in ("nose", "side") if d not in st["doors"])
+        i = res["order"][0]
+        res["doors"][i] = unused
+        loading._set_queues(st, res, res["order"])
+        self.assertEqual(st["doors"][unused]["queue"], [i])
+        self.assertEqual(st["doors"][unused]["state"], "closed")
+        self.assertIsNotNone(st["doors"][unused]["open_at"])
+
+
+class TestAlreadyUnsafe(unittest.TestCase):
+    """(psxhacks' fuzzing, 2026-11-28) the paperwork found an aft ULD heavier: the aircraft was already at tail tip
+    risk, so every job was blocked -- taking it off and loading forward cargo too -- and the loading never ended."""
+
+    def setUp(self):
+        self.plan, _ = make([], 54000, 54000)
+        self.items = {"AFT": {"kg": 5000, "arm": 2226.0}, "FWD": {"kg": 3000, "arm": 400.0},
+                      "AFT2": {"kg": 2000, "arm": 2100.0}}
+        self.st = {"mode": "any", "aboard": {"AFT": True}, "kg": {}, "doors": {}}
+
+    def test_a_job_that_makes_it_less_unsafe_may_go(self):
+        self.assertIsNotNone(loading._safe(AC, self.plan, self.st, self.items))           # (already unsafe)
+        self.assertTrue(loading._better(AC, self.plan, self.st, self.items, "AFT", "out"))
+        self.assertTrue(loading._better(AC, self.plan, self.st, self.items, "FWD", "in"))
+        self.assertFalse(loading._better(AC, self.plan, self.st, self.items, "AFT2", "in"))
+
+    def test_not_when_safe(self):
+        self.st["aboard"] = {}
+        self.assertFalse(loading._better(AC, self.plan, self.st, self.items, "AFT2", "in"))
+
+    def test_the_loadmaster_goes_on_to_the_nose_door(self):
+        # the main deck door's next ULD is blocked: the nose door, waiting for it to get going, opens anyway
+        plan, res = make([pmc(i) for i in range(4)])
+        st = loading.start(AC, plan, res, 0.0, random.Random(1))
+        st["doors"]["nose"] = {"state": "closed", "until": None, "queue": ["X"], "job": None, "loader": False,
+                               "open_at": None, "after_side": True}
+        st["doors"]["side"].update(state="open", loader=True, queue=[res["order"][0]], job=None)
+        items, by = loading._items(res, plan), {ld["id"]: ld for ld in plan["loads"]}
+        with mock.patch.object(loading, "_safe", lambda *a, **k: "TAIL TIP RISK"), \
+                mock.patch.object(loading, "_better", lambda *a, **k: False):
+            loading._start_jobs(AC, plan, res, st, items, by, random.Random(1), [])
+        self.assertTrue(st.get("side_started"))
+
+
+class TestExtraThenDelayed(unittest.TestCase):
+    def test_extra_pallets_accepted_and_a_delay_in_the_same_tick(self):
+        # (psxhacks' fuzzing, seed 65) the loadmaster accepted X1 and the next ULD was delayed in the same tick: the
+        # re-plan looked X1 up in the tick's stale loads -- KeyError, every tick
+        plan, res = make([pmc(i) for i in range(10)])
+        rng = random.Random(3)
+        with mock.patch.multiple(loading, NO_SHOW=0, STUCK=0, LOADER_BREAKS=0, WEIGHT_OFF=0, PAPERWORK=0, EXTRA=1.0):
+            st = loading.start(AC, plan, res, 0.0, rng)
+            now = 0.0
+            while not (st["decision"] and st["decision"]["kind"] == "extra") and now < 4 * 3600:
+                now += 30
+                loading.tick(AC, plan, res, st, now, rng)
+                if st["decision"] and st["decision"]["kind"] != "extra":
+                    st["decision"] = None
+        self.assertEqual(st["decision"]["kind"], "extra")
+        st["auto"] = True
+        with mock.patch.multiple(loading, NO_SHOW=1.0, DELAYED_SHARE=1.0, STUCK=0, LOADER_BREAKS=0, WEIGHT_OFF=0,
+                                 PAPERWORK=0, EXTRA=0):
+            for _ in range(20):
+                now += 30
+                loading.tick(AC, plan, res, st, now, rng)
+        self.assertTrue(any(ld["id"].startswith("X") for ld in plan["loads"]))
 
 
 class TestNoseGearJack(unittest.TestCase):
@@ -710,6 +835,145 @@ class TestUnloading(unittest.TestCase):
         self.assertTrue(any("HELD BY CUSTOMS" in t for _, t in evs))
         self.assertTrue(any("RELEASED BY CUSTOMS" in t for _, t in evs))
 
+    def test_safe_at_every_tick_with_several_doors_at_once(self):
+        # (psxhacks' fuzzing, 2026-11-28) an aft ULD came off while a forward one was still on its way out: every
+        # combination of the jobs under way finishing or not is checked, outgoing ones too
+        quiet = dict(NO_SHOW=0, STUCK=0, LOADER_BREAKS=0, WEIGHT_OFF=0, PAPERWORK=0, EXTRA=0, HOLD=0, DAMAGE=0, JAMMED=0)
+        for preset, seed in (("cars", 2), ("general", 3), ("engine", 5), ("general", 7), ("cars", 11)):
+            plan, res, st, now = self.loaded(preset=preset, seed=seed)
+            rng = random.Random(seed)
+            with mock.patch.multiple(loading, **quiet):
+                u, why = loading.start_unload(AC, plan, res, st, now, rng, fuel_kg=10000, teams=3)
+                self.assertIsNotNone(u, why)
+                items = loading._items(res, plan)
+                while u["phase"] != "done" and u["t"] < 8 * 3600:
+                    now += 20
+                    loading.tick(AC, plan, res, u, now, rng)
+                    w, arm = balance.weigh(AC, [(u["kg"].get(i, items[i]["kg"]), items[i]["arm"]) for i in u["aboard"]],
+                                           10000)
+                    self.assertIsNone(balance.ground_check(AC, w, arm, plan["tiedown"]), (preset, seed, len(u["aboard"])))
+            self.assertEqual(u["phase"], "done", (preset, seed))
+
+    def test_a_load_still_going_out_counts(self):
+        # (psxhacks' fuzzing) F (forward, heavy) on its way out by one door, A (aft) about to go out by another: A off
+        # while F is still aboard sits the CG forward of the ground limit -- so A waits
+        plan, _ = make([], 10000, 10000)
+        items = {"F": {"kg": 15000, "arm": 300.0}, "A": {"kg": 3000, "arm": 2100.0}}
+        st = {"unload": True, "fuel_actual": 10000, "aboard": {"F": True, "A": True}, "kg": {}, "doors": {}}
+        self.assertIsNone(loading._safe(AC, plan, st, items))
+        self.assertIsNotNone(loading._safe(AC, plan, st, items, extra_out=["F", "A"]))
+        self.assertIsNone(loading._safe(AC, plan, st, items, extra_out=["F"]))      # (F first is fine)
+
+    def test_unloads_by_the_door_with_least_in_the_way(self):
+        # (psxhacks, 2026-11-28) a ULD at the front loaded by the side door (a late-ULD swap) needn't wait for everything
+        # between it and that door: unloading may use the nose door
+        from frankencargo.engine import fit
+        plan, res, st, now = self.loaded()
+        items = loading._items(res, plan)
+        by = {ld["id"]: ld for ld in plan["loads"]}
+        front = min((i for i in st["aboard"] if items[i]["deck"] == "main" and "nose" in fit.main_doors(AC, by[i])),
+                    key=lambda i: min(c[1] for c in items[i]["cells"]))
+        res["doors"][front] = "side"
+        loaded_by = {i: res["doors"][i] for i in st["aboard"]}
+        self.assertEqual(loading._unload_doors(AC, by, items, list(st["aboard"]), loaded_by)[front], "nose")
+        u, _ = self.unload(plan, res, st, now)
+        self.assertEqual(u["phase"], "done")
+
+    def test_a_swapped_uld_gets_a_door_clear_of_cargo_aboard(self):
+        # (psxhacks, 2026-11-28) the late-ULD swap gave a front position the side door, through all the cargo aboard
+        from frankencargo.engine import fit
+        ld = model.clean_plan(AC, {"loads": [pmc(1)], "fuel_remaining": 0, "fuel_planned": 0})["loads"][0]
+        cs = [c for c in fit.candidates(AC, ld) if c["deck"] == "main" and "nose" in c["doors"]]
+        front = min(cs, key=lambda c: min(x[1] for x in c["cells"]))
+        side = sequence.path(AC, {"cells": [tuple(x) for x in front["cells"]]}, "side")
+        self.assertEqual(loading._clear_door(AC, front, set(), prefer="side"), "side")
+        self.assertEqual(loading._clear_door(AC, front, side, prefer="side"), "nose")
+        # (seed 8) a lower deck placement: its hold's door, only if the way is clear (AKE1 rolled past P50)
+        aft = {"deck": "AFT", "cells": [("AFT", 4, "L")], "doors": ["AFT"]}
+        way = sequence.path(AC, aft, "AFT")
+        self.assertEqual(loading._clear_door(AC, aft, set()), "AFT")
+        if way:
+            self.assertIsNone(loading._clear_door(AC, aft, way))
+
+    def test_waits_for_what_another_door_has_still_to_take_off(self):
+        # (seed 16) PIPE1 aboard in the side doorway, due off by the nose door: P15 doesn't go out by the side door first
+        items = {"PIPE1": {"deck": "main", "cells": [("main", r, "L") for r in (10, 11, 12, 13)], "kg": 4200,
+                           "arm": 1659.0},
+                 "P15": {"deck": "main", "cells": [("main", 13, "R")], "kg": 3670, "arm": 1848.0}}
+        st = {"aboard": {"PIPE1": True, "P15": True}}
+        self.assertEqual(loading._in_the_way(AC, st, items, "P15", "side"), ["PIPE1"])
+        self.assertEqual(loading._in_the_way(AC, st, items, "PIPE1", "nose"), [])
+        del st["aboard"]["PIPE1"]
+        self.assertEqual(loading._in_the_way(AC, st, items, "P15", "side"), [])
+
+    def unsafe_unless(self, kind, why):
+        """find_unload_order with no safe order unless this support is used."""
+        real = sequence.find_unload_order
+
+        def fake(ac, plan, items, fuels, tiedown, base=(), jack=False):
+            if (kind == "jack" and jack) or (kind == "tiedown" and tiedown):
+                return real(ac, plan, items, fuels, tiedown, base=base, jack=jack)
+            return None, why
+        return mock.patch.object(sequence, "find_unload_order", fake)
+
+    def test_no_safe_order_a_nose_gear_jack_first(self):
+        # (Mats) CG too far forward whatever the order: a nose gear jack is put under the nose axle first, then
+        # unloading goes on with the forward ground limit relaxed
+        plan, res, st, now = self.loaded(preset="light", seed=1)
+        with self.unsafe_unless("jack", "AFTER 4 OFF, TAKING P1 OFF: CG 7.2% MAC FORWARD OF THE GROUND LIMIT 8.0"):
+            u, evs = self.unload(plan, res, st, now)
+        self.assertEqual(u["support"]["kind"], "jack")
+        self.assertIn("NOSE GEAR JACK", u["support"]["text"])
+        self.assertTrue(u["support"]["ready"])
+        self.assertEqual(loading._ground(plan, u), (False, True))
+        self.assertTrue(any("NOSE GEAR JACK UNDER THE NOSE AXLE IS IN PLACE" in t for _, t in evs))
+        self.assertTrue(u["off"] and all(x["t"] >= u["support"]["until"] for x in u["off"]))   # (nothing off before)
+        self.assertEqual(u["phase"], "done")
+        self.assertEqual(u["aboard"], {})
+
+    def test_no_safe_order_a_temporary_tiedown_first(self):
+        # (Mats) too far aft at an airport without a nose wheel tiedown: a temporary one, which takes longer
+        plan, res, st, now = self.loaded(preset="light", seed=1)
+        self.assertFalse(plan["tiedown"])
+        with self.unsafe_unless("tiedown", "AFTER 2 OFF, TAKING P3 OFF: TAIL TIP RISK: NOSE GEAR 900 KG (MIN 9000)"):
+            u, evs = self.unload(plan, res, st, now)
+        self.assertEqual(u["support"]["kind"], "tiedown")
+        self.assertGreaterEqual(u["support"]["until"], loading.TEMP_TIEDOWN_S[0])
+        self.assertEqual(loading._ground(plan, u), (True, False))
+        self.assertTrue(any("TEMPORARY NOSE WHEEL TIEDOWN IS IN PLACE" in t for _, t in evs))
+        self.assertEqual(u["phase"], "done")
+
+    def test_stuck_while_unloading_arranges_support_then_asks_wait_or_abort(self):
+        # (psxhacks' fuzzing, seed 82) stuck midway through an unloading: not "leave it behind" -- a temporary tiedown
+        # (too far aft, none at the airport), and only after that a question: wait or abort
+        plan, res, st, now = self.loaded(preset="light", seed=1)
+        rng = random.Random(1)
+        u, why = loading.start_unload(AC, plan, res, st, now, rng, fuel_kg=25000)
+        self.assertIsNotNone(u, why)
+        ev = []
+        with mock.patch.object(loading, "_safe", lambda *a, **k: "TAIL TIP RISK: TEST"), \
+                mock.patch.object(loading, "_better", lambda *a, **k: False):
+            for d in u["doors"].values():
+                d.update(state="open", loader=True)
+            u["untied"] = {i: True for i in u["aboard"]}
+            items, by = loading._items(res, plan), {ld["id"]: ld for ld in plan["loads"]}
+            loading._start_jobs(AC, plan, res, u, items, by, rng, ev)
+            self.assertEqual(u["support"]["kind"], "tiedown")
+            self.assertIsNone(u["decision"])
+            u["_reseq"] = None
+            loading._start_jobs(AC, plan, res, u, items, by, rng, ev)
+        self.assertEqual(u["decision"]["options"], ["wait", "abort"])
+        loading.auto_decide(AC, plan, res, dict(u, auto=True), rng)
+        loading.decide(AC, plan, res, u, "wait", rng)
+        self.assertIsNone(u["decision"])
+
+    def test_no_safe_order_and_no_support_helps(self):
+        plan, res, st, now = self.loaded(preset="light", seed=1)
+        with mock.patch.object(sequence, "find_unload_order", lambda *a, **k: (None, "AS IT STANDS: CG 5.0% MAC FORWARD")):
+            u, why = loading.start_unload(AC, plan, res, st, now, random.Random(1), fuel_kg=25000)
+        self.assertIsNone(u)
+        self.assertEqual(why, "AS IT STANDS: CG 5.0% MAC FORWARD")
+
     def test_estimate(self):
         plan, res, st, now = self.loaded(preset="cars", seed=2)
         rng = random.Random(4)
@@ -732,6 +996,18 @@ class TestVirtualAircraft(unittest.TestCase):
             v["refuel_to"] = 100000.0                                           # (the fuel truck connected)
             virtual.tick(AC, v, 60.0, speed)
             self.assertAlmostEqual(v["fuel_kg"], 10000 + virtual.REFUEL_KG_S * 60 * speed, delta=1)
+
+    def test_a_nose_wheel_tiedown_holds_the_simulated_aircraft(self):
+        # (psxhacks' fuzzing) up to what the tiedown takes, it's not on its tail
+        from frankencargo.engine import virtual
+        v = virtual.new(AC, 0, 0.0)
+        v["zfw_kg"], v["cg_pct_mac"] = AC.dow_kg + 20000, 48.0
+        self.assertTrue(virtual.gross(AC, v)["tipped"])
+        v["tiedown"] = True
+        g = virtual.gross(AC, v)
+        self.assertLess(g["nose_gear_kg"], 0)
+        self.assertGreater(g["nose_gear_kg"], -AC.tiedown_max)
+        self.assertFalse(g["tipped"])
 
     def test_power_doors_fuel_and_tipping(self):
         from frankencargo.engine import virtual

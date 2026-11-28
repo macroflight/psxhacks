@@ -255,6 +255,8 @@ def clean_plan(ac, d):
         extra["airframe"] = str(d["airframe"]).strip().upper()[:12]
     if d.get("units") in ("kg", "lb"):      # (Mats) shown in kg or lb; left out: PSX's own setting
         extra["units"] = d["units"]
+    if d.get("rehandle_ok"):
+        extra["rehandle_ok"] = True         # (Mats) cargo aboard may come off and go back on to make room (time)
     if d.get("late_policy") in ("door", "balance"):
         # (Mats) the crew's answer when the CG keeps last on/first off loads from their door: "door" -- keep them
         # there, near-limit CG accepted -- or "balance" -- moved for the CG, they may wait longer to come off
@@ -280,6 +282,19 @@ _GOODS = [("GEN", "General cargo"), ("TEXT", "Textiles"), ("PER", "Perishables (
 
 def _pmc(i, kg, code, desc, h=96):
     return {"id": "P%02d" % i, "uld": "PMC", "kg": kg, "h": h, "code": code, "desc": desc}
+
+
+def general_fill(rng=None, main=32, lower=10):
+    """(Mats, 2026-11-28) candidate general cargo PMCs for "Fill with general cargo": main deck first, then the holds
+    (ids G01...; sequence.fill_general keeps what fits)."""
+    rng = rng or random.Random()
+    out = []
+    for i in range(main + lower):
+        c, d = rng.choice(_GOODS)
+        ld = _pmc(i + 1, rng.randrange(1500, 4500, 10), c, d, h=96 if i < main else 63)
+        ld["id"] = "G%02d" % (i + 1)
+        out.append(ld)
+    return out
 
 
 def preset_names():
@@ -495,6 +510,8 @@ def diff(old, new):
         out.append({"door": "perishables etc. kept by the door (CG near a limit accepted)",
                     "balance": "perishables etc. moved for the CG", None: "perishables etc.: the crew's choice cleared"}
                    [new.get("late_policy")])
+    if bool(old.get("rehandle_ok")) != bool(new.get("rehandle_ok")):
+        out.append("rehandling of cargo aboard " + ("allowed" if new.get("rehandle_ok") else "not allowed"))
     if bool(old.get("tiedown")) != bool(new.get("tiedown")):
         out.append("nose wheel tiedown " + ("available" if new.get("tiedown") else "not available"))
     a = {x["id"]: x for x in old["loads"]}

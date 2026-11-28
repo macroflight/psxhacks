@@ -176,12 +176,14 @@ def gross(ac, v):
     arm = (v["zfw_kg"] * zarm + balance.fuel_moment(ac, v["fuel_kg"])) / w          # (physical: nose gear, tail tip)
     nose = balance.nose_gear_kg(ac, w, arm)
     strut = v.get("strut", False)
+    tiedown = v.get("tiedown", False)       # (held down by a nose wheel tiedown, up to what it can take)
     # (the CG reported is PSX's -- ZFW CG plus the fuel's shift -- like PSX's TrueCg)
     psx = v["cg_pct_mac"] + balance.fuel_shift(ac, balance.fuel_tanks(ac, v["fuel_kg"]))
     return {"weight_kg": round(w), "cg_pct_mac": round(psx, 2), "nose_gear_kg": round(nose),
-            "tipped": (nose < 0 or v.get("forced_tip", False)) and not strut, "tip_risk": not strut and balance.ground_check(ac, w, arm) is not None,
+            "tipped": (nose < (-ac.tiedown_max if tiedown else 0) or v.get("forced_tip", False)) and not strut,
+            "tip_risk": not strut and balance.ground_check(ac, w, arm, tiedown) is not None,
             "strut": strut, "max_nose_kg": ac.max_nose_kg, "nose_overloaded": nose > ac.max_nose_kg,
-            "aft_limit_pct": round(ac.pct_mac(balance.aft_ground_arm(ac, w)), 2)}
+            "aft_limit_pct": round(ac.pct_mac(balance.aft_ground_arm(ac, w, tiedown)), 2)}
 
 
 def telemetry(ac, v):

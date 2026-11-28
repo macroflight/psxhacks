@@ -221,7 +221,7 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
             loadings = [f for f in self.trip.flights
                         if f["status"] == "loading" and f.get("loading")]
             for f in loadings[:-1]:
-                f["status"] = "aborted"
+                f["status"], f["loading"] = "finished", None
                 self.trip.log(f["leg"], "info",
                               f"LOADING ENDED: LEG {loadings[-1]['leg']} "
                               "IS THIS AIRCRAFT'S LOADING")
@@ -511,6 +511,8 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
             rehandling = "; REHANDLING " + " ".join(ust["rehandle"]) if ust["rehandle"] else ""
             self.trip.log(leg, "info",
                           f"UNLOADING{at} STARTED ({how}). OPENING: {doors}{rehandling}")
+            if ust.get("support"):          # (no safe order as it stands: a jack or tiedown first)
+                self.trip.log(leg, "hiccup", ust["support"]["text"])
             self.trip.note_changes(leg, by, [f"unloading{at.lower()} started"])
             stay = len(ust["aboard"]) - len(ust["order"]) - \
                 (len(ust["rehandle"]) if ust["rehandle"] else 0)
@@ -743,6 +745,9 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         st["done_wall"] = time.time()
         arr = keep.setdefault("arrival", {})
         if st["phase"] == "done":
+            # (what flew here: still aboard, or off here -- a ULD the plan had that never went
+            # aboard isn't at this airport)
+            flew = set(st["aboard"]) | {x["id"] for x in st["off"]} | set(st.get("rehandle") or [])
             keep["aboard"], keep["kg"] = dict(st["aboard"]), dict(st["kg"])
             if st.get("stop"):
                 keep.setdefault("stops_done", []).append(
@@ -759,7 +764,7 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
             f["completed_at"] = _utc()
             self.live = None
             self.trip.log(leg, "info", "FLIGHT COMPLETED")
-            self.trip_leg_done(f, keep)
+            self.trip_leg_done(f, keep, flew)
         else:
             arr["stage"] = "unload_aborted"
             self._print(crew + ["UNLOADING ABORTED", f"{len(st['aboard'])} ULD STILL ABOARD"])
@@ -795,11 +800,19 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
                     self.watch = {"leg": leg, "st": st}
         else:
             self._print(crew + ["LOADING ABORTED"])
-            f["status"] = "aborted"
+            # (a Trip's leg isn't dead: the cargo comes off, the plan is finished again -- load it
+            # again, or reopen it; the Trip stays on this leg)
+            f["status"], f["loading"] = "finished", None
+            self.trip.log(leg, "info", "LOADING ABORTED: THE CARGO LOADED COMES OFF; THE PLAN IS "
+                          "FINISHED AGAIN (START LOADING AGAIN, OR REOPEN IT TO CHANGE IT)")
             if getattr(self.link, "simulated", False):
-                # a simulated aircraft is emptied again: back to its basic weight, doors closed
-                self.link.send({"type": "cargo_state", "zfw_kg": ac.dow_kg,
-                                "cg_pct_mac": round(ac.pct_mac(ac.dow_arm), 2),
+                # a simulated aircraft is emptied again, doors closed -- but for cargo from an
+                # earlier leg, still aboard
+                left = {ld["id"]: True for ld in f["plan"]["loads"] if ld.get("aboard")}
+                w = loading.weights(ac, f["plan"], f["result"], {"aboard": left, "kg": {}})
+                gross = balance.psx_cg_pct(ac, w["zfw_kg"], w["zfw_pct"], self.link.state.fuel_kg)
+                self.link.send({"type": "cargo_state", "zfw_kg": w["zfw_kg"],
+                                "cg_pct_mac": round(min(33.0, max(8.5, gross)), 1),
                                 "doors": {d: "closed" for d in self.link.v["doors"]}})
                 self.link.v["printouts"] = []
                 self.link.log = [{"t": time.time(),
@@ -847,6 +860,11 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         """
         w = loading.weights(ac, f["plan"], f["result"], st)
         gross = balance.psx_cg_pct(ac, w["zfw_kg"], w["zfw_pct"], self.link.state.fuel_kg)
+        if getattr(self.link, "simulated", False):
+            # the simulated aircraft knows the nose wheel tiedown (the airport's, or a temporary
+            # one in place) for its own tail tip check -- PSX never tips by itself
+            self.link.v["tiedown"] = loading._ground(  # pylint: disable=protected-access
+                f["plan"], st)[0]
         return {"type": "cargo_state", "zfw_kg": w["zfw_kg"],
                 "cg_pct_mac": round(min(33.0, max(8.5, gross)), 1),
                 "doors": {PSX_DOOR[d]: v for d, v in (st.get("psx_doors") or {}).items()
@@ -854,12 +872,14 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
 
     # -- the Trip's legs -----------------------------------------------------------------------
 
-    def trip_leg_done(self, f, st):  # pylint: disable=too-many-locals
+    def trip_leg_done(self, f, st, flew=None):  # pylint: disable=too-many-locals,too-many-branches
         """Hand a leg's leftover cargo to the next leg once it is unloaded.
 
         The cargo still aboard goes to the next leg's flight as cargo aboard (pinned where it
         is, at its actual weight, its stop counted from there); when every leg is completed, so
-        is the Trip.
+        is the Trip. flew: what was aboard on the flight here -- through cargo planned for the
+        next leg that never went aboard (left behind, a no-show) isn't at this airport: it is
+        taken out of the next leg's plan.
         """
         legs = self.trip.flights
         nxt = legs[f["leg"]] if f["leg"] < len(legs) else None
@@ -881,10 +901,14 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
                         x["dest"] = k - 1
                     aboard.append(x)
                     ids.add(ld["id"])
-            own = []
+            own, left = [], []
             for ld in nxt["plan"].get("loads", []):
                 if ld.get("id") in ids:
                     continue                            # (aboard now: as it really is, above)
+                if ld.get("through") and ld["through"].get("leg") == f["leg"] and \
+                        flew is not None and ld.get("id") not in flew:
+                    left.append(ld["id"])               # (never flew here: not at this airport)
+                    continue
                 ld = dict(ld)
                 if ld.get("through"):
                     # planned to go on but not aboard now (moved by a preset there, taken off,
@@ -905,6 +929,12 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
                     nxt["leg"], None,
                     [f"through cargo from leg {f['leg']} aboard: {' '.join(sorted(ids))}"])
             self.trip.log(f["leg"], "info", f"{len(aboard)} ULD STAY ABOARD FOR THE NEXT LEG")
+            if left:
+                never = " ".join(sorted(left))
+                self.trip.note_changes(nxt["leg"], None, [
+                    f"not carried from leg {f['leg']} (never went aboard there): {never}"])
+                self.trip.log(f["leg"], "info", "NOT ON THIS FLIGHT, SO NOT IN THE NEXT LEG'S "
+                              "PLAN: " + " ".join(sorted(left)))
         if all(x.get("completed_at") or x["status"] == "aborted" for x in legs):
             self.trip.data["trip"]["completed_at"] = _utc()
 
@@ -973,7 +1003,9 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
             fuel = f["plan"].get("fuel_remaining", 0)
         w, arm = balance.weigh(ac, cargo, fuel)
         fwd = balance.fwd_ground_arm(ac, w)
-        aft = balance.aft_ground_arm(ac, w, f["plan"].get("tiedown") and not st.get("strut"))
+        sup = st.get("support") or {}
+        aft = balance.aft_ground_arm(ac, w, (f["plan"].get("tiedown") and not st.get("strut")) or
+                                     (sup.get("ready") and sup.get("kind") == "tiedown"))
         return {"arm": round(arm, 1), "pct": round(ac.pct_mac(arm), 1), "fwd_arm": round(fwd, 1),
                 "fwd_pct": round(ac.pct_mac(fwd), 1), "aft_arm": round(aft, 1),
                 "aft_pct": round(ac.pct_mac(aft), 1),
@@ -1025,6 +1057,10 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
                 "remaining_s": _wall(loading.remaining_s(f["plan"], f["result"], st, ac), st),
                 "paused_why": st.get("paused_why"), "tipped": bool(st.get("tipped")),
                 "strut": bool(st.get("strut")),
+                "support": ({"kind": st["support"]["kind"],
+                             "ready": st["support"].get("ready", False),
+                             "left_s": _wall(max(0, st["support"]["until"] - st["t"]), st)}
+                            if st.get("support") else None),
                 "unload": bool(st.get("unload")), "off": st.get("off", []),
                 "untying": list(st.get("untying", {})),
                 "holds": list(st.get("holds", {})), "damage": st.get("damage", []),

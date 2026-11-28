@@ -12,6 +12,7 @@ one only reads. The loader runs in worker threads: send() hands its writes to th
 (call_soon_threadsafe).
 """
 import asyncio
+import json
 import logging
 import time
 
@@ -21,6 +22,9 @@ import psx
 from frankencargo.links import AircraftState
 
 log = logging.getLogger(__name__)
+
+# frankenrouter's FRDP (router/docs/NOTES.md): SUBSCRIBE, answered with YOUAREON
+FRDP_VERSION = "1"
 
 # CfgVariant: 1 Freighter, 3 Freighter ER (0 Combi, 2/4 Passenger)
 FREIGHTER_VARIANTS = (1, 3)
@@ -42,7 +46,9 @@ class PsxLink:  # pylint: disable=too-many-instance-attributes
     def __init__(self, host, port, name, version):
         """Set up the link to PSX at host:port (not connected yet)."""
         self.host, self.port = host, port
-        self.ident = f"FRANKENCARGO:frankencargo {version} ({name})"
+        self.ident = f"FRANKENCARGO:frankencargo {version}" + (f" ({name})" if name else "")
+        self.sim_name = None            # our own sim's name, from our frankenrouter's YOUAREON
+        self.sim_name_handlers = []     # callables (name), called when it's first learnt or changes
         self.state = AircraftState()
         self.raw = {"fuel_cutoffs": [None] * 4}
         self.variant = None
@@ -78,6 +84,9 @@ class PsxLink:  # pylint: disable=too-many-instance-attributes
     def _on_connect(self):
         log.info("Connected to PSX at %s:%d", self.host, self.port)
         self.client.send("name", self.ident)
+        # Ask our frankenrouter who it is (YOUAREON: its simulator_name, sent to us only).
+        # A PSX main server ignores it.
+        self.client.send("addon", f"FRANKENROUTER:{FRDP_VERSION}:SUBSCRIBE")
         self.state.connected = True
         self._refresh()
 
@@ -121,12 +130,33 @@ class PsxLink:  # pylint: disable=too-many-instance-attributes
             self._refresh()
 
     def _on_addon(self, _key, value):
-        if str(value).startswith("FRANKENCARGO:"):
+        value = str(value)
+        if value.startswith("FRANKENROUTER:"):
+            self._on_frdp(value)
+        elif value.startswith("FRANKENCARGO:"):
             for handler in self.addon_handlers:
                 try:
                     handler(value[len("FRANKENCARGO:"):])
                 except Exception:  # pylint: disable=broad-exception-caught
                     log.exception("frankencargo: an addon message couldn't be handled")
+
+    def _on_frdp(self, value):
+        """Pick our sim's name out of our frankenrouter's YOUAREON (other FRDP messages: ignored).
+
+        Only YOUAREON, sent to us alone, says which sim is ours (ROUTERINFO comes from every sim).
+        """
+        parts = value[len("FRANKENROUTER:"):].split(":", 2)
+        if len(parts) < 3 or parts[1] != "YOUAREON":
+            return
+        try:
+            name = str(json.loads(parts[2]).get("simulator_name") or "").strip()
+        except (ValueError, AttributeError):
+            return
+        if name and name != self.sim_name:
+            log.info("Our frankenrouter is on the sim %s", name)
+            self.sim_name = name
+            for handler in self.sim_name_handlers:
+                handler(name)
 
     def _refresh(self):
         """Update the state the loader reads from PSX's values.

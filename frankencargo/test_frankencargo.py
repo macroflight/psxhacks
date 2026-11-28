@@ -8,6 +8,7 @@ import os
 import tempfile
 import time
 import unittest
+import urllib.parse
 from unittest import mock
 
 from aiohttp.test_utils import AioHTTPTestCase
@@ -96,6 +97,28 @@ class TestTripFile(unittest.TestCase):
         # (every plan has the Trip's weights)
         self.assertEqual(t.flight(1)["plan"]["mzfw_kg"], 270000)
 
+    def test_new_weights_take_planned_legs_back_to_draft(self):
+        """A changed weight takes a planned, not loaded, leg back to draft; a tail alone doesn't."""
+        t = trip_mod.Trip(trip_mod.new_trip("ESSA-EHAM-KJFK"))
+        t.flight(1)["status"] = "finished"
+        t.flight(2)["status"] = "completed"
+        self.assertEqual(t.set_aircraft({"tail": "SE-RKB"}), [])
+        self.assertEqual(t.flight(1)["status"], "finished")
+        self.assertEqual(t.set_aircraft({"mtow_kg": t.data["aircraft"]["mtow_kg"] - 1000}), [1])
+        self.assertEqual((t.flight(1)["status"], t.flight(2)["status"]), ("draft", "completed"))
+        self.assertIn("BACK TO DRAFT", t.flight(1)["events"][-1]["text"])
+
+    def test_busy_text_and_file_name(self):
+        """Say what a new Trip would lose; name the file after the route and how far it got."""
+        t = trip_mod.Trip(trip_mod.new_trip("ESSA-EHAM-KJFK"))
+        self.assertIsNone(t.busy_text())
+        self.assertEqual(t.file_name(0),
+                         "frankencargo-ESSA-EHAM-KJFK-planning-19700101T0000Z.json")
+        t.flight(1)["completed_at"] = "x"
+        t.flight(2)["status"] = "done"
+        self.assertEqual(t.busy_text(), "leg 2 (EHAM-KJFK) has its cargo aboard")
+        self.assertIn("-leg2-cargo-aboard-", t.file_name())
+
     def test_file_with_a_loading_is_taken_back(self):
         """Take a loading in a Trip file back to its finished plan; refuse other formats."""
         data = trip_mod.new_trip("ESSA-EHAM")
@@ -107,16 +130,37 @@ class TestTripFile(unittest.TestCase):
             trip_mod.from_file_data({"format": 99})
 
 
+def main_module():
+    """Return frankencargo.py (the package of the same name shadows it for import)."""
+    import importlib.util  # pylint: disable=import-outside-toplevel
+    script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frankencargo.py")
+    spec = importlib.util.spec_from_file_location("frankencargo_main", script)
+    fc_main = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fc_main)
+    return fc_main
+
+
+class TestTripLock(unittest.TestCase):
+    """Two frankencargos can't share a Trip file."""
+
+    def test_second_one_on_a_trip_file_refuses_to_start(self):
+        """Check the second lock on a Trip file exits, and another file is fine."""
+        fc_main = main_module()
+        with tempfile.TemporaryDirectory() as d:
+            first = fc_main.App.lock_trip(os.path.join(d, "trip.json"))
+            with self.assertRaises(SystemExit):
+                fc_main.App.lock_trip(os.path.join(d, "trip.json"))
+            other = fc_main.App.lock_trip(os.path.join(d, "trip2.json"))
+            first.close()
+            other.close()
+
+
 class TestRestart(unittest.TestCase):
     """A restart mid-loading carries on with the loading (the working copy isn't reset)."""
 
     def test_working_copy_keeps_its_loading(self):
         """A Trip saved mid-loading opens still loading, and the loader resumes it."""
-        import importlib.util  # pylint: disable=import-outside-toplevel
-        script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frankencargo.py")
-        spec = importlib.util.spec_from_file_location("frankencargo_main", script)
-        fc_main = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(fc_main)
+        fc_main = main_module()
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "trip.json")
             t = trip_mod.Trip(trip_mod.new_trip("ESSA-EHAM"), path)
@@ -194,6 +238,57 @@ class TestLoadingAndUnloading(unittest.TestCase):
         self.assertEqual(t.current_leg(), 2)
 
 
+class TestAbort(unittest.TestCase):
+    """An aborted loading in a Trip."""
+
+    def test_abort_leaves_the_leg_finished_and_current(self):
+        """The leg is finished again (loadable again), and the Trip stays on it."""
+        t = trip_mod.Trip(trip_mod.new_trip("ESSA-EHAM-KJFK"))
+        link = links.VirtualLink()
+        ld = loader_mod.Loader(t, link)
+        f = planned(t, 1, [pmc(i) for i in range(1, 5)], fuel=(60000, 60000))
+        f["status"] = "finished"
+        link.control("ext_on")
+        with mock.patch.multiple(loading, **NO_HICCUPS):
+            ld.start(1, "TEST", speed=10)
+        ld.act(1, "abort", "TEST")
+        run(ld, lambda: ld.live is None)
+        self.assertEqual((f["status"], f["loading"], t.current_leg()), ("finished", None, 1))
+        self.assertTrue(any("LOADING ABORTED" in e["text"] for e in f["events"]))
+        self.assertEqual(round(link.v["zfw_kg"]), aircraft.load().dow_kg)
+        with mock.patch.multiple(loading, **NO_HICCUPS):
+            ld.start(1, "TEST", speed=10)                    # (and it can be loaded again)
+        self.assertEqual(f["status"], "loading")
+
+    def test_old_aborted_leg_comes_back_finished(self):
+        """A Trip file with an aborted leg (before this fix) has it finished again."""
+        data = trip_mod.new_trip("ESSA-EHAM")
+        data["flights"][0].update(status="aborted", loading={"phase": "aborted"})
+        data = trip_mod.from_file_data(json.loads(json.dumps(data)))
+        self.assertEqual((data["flights"][0]["status"], data["flights"][0]["loading"]),
+                         ("finished", None))
+
+
+class TestHandOver(unittest.TestCase):
+    """The hand-over after unloading at a stop."""
+
+    def test_through_cargo_that_never_flew_isnt_carried(self):
+        """A ULD for a later stop left behind at the origin isn't loaded at the stop."""
+        t = trip_mod.Trip(trip_mod.new_trip("ESSA-EHAM-KJFK"))
+        ld = loader_mod.Loader(t, links.VirtualLink())
+        f = planned(t, 1, [pmc(1), pmc(2, dest=2), pmc(3, dest=2)])
+        ld.sync_trip(1)
+        self.assertEqual(sorted(x["id"] for x in t.flight(2)["plan"]["loads"]), ["P02", "P03"])
+        placed = f["result"]["placed"]
+        # (P03 didn't show up at ESSA: only P01 and P02 flew; P01 came off at EHAM)
+        st = {"aboard": {"P02": True}, "kg": {}}
+        ld.trip_leg_done(f, st, flew={"P01", "P02"})
+        nxt = t.flight(2)["plan"]["loads"]
+        self.assertEqual([(x["id"], x.get("aboard"), x.get("pin")) for x in nxt],
+                         [("P02", True, "+".join(placed["P02"]["positions"]))])
+        self.assertIn("P03", t.flight(2)["changes"][-1]["text"])
+
+
 class FakeApp:  # pylint: disable=too-few-public-methods
     """What WebUI needs of frankencargo.App, without PSX."""
 
@@ -226,9 +321,13 @@ class FakeApp:  # pylint: disable=too-few-public-methods
         if not simulated:
             raise trip_mod.TripError("no PSX")
 
-    def replace_trip(self, data):
-        """Put a new Trip in place of this one."""
+    def replace_trip(self, data, force=False):
+        """Put a new Trip in place of this one (refused while busy unless forced, as App does)."""
+        busy = self.trip.busy_text()
+        if busy and not force:
+            raise trip_mod.TripError(busy)
         self.trip = self.loader.trip = trip_mod.Trip(data)
+        return "/kept/old.json" if busy else None
 
 
 class TestWeb(AioHTTPTestCase):
@@ -237,9 +336,25 @@ class TestWeb(AioHTTPTestCase):
     async def get_application(self):
         """Make the web app around a FakeApp."""
         self.fake = FakeApp()  # pylint: disable=attribute-defined-outside-init
-        app = web.Application()
-        app.add_routes(WebUI(self.fake).routes())
+        ui = WebUI(self.fake)
+        app = web.Application(middlewares=[ui.election_middleware])
+        app.add_routes(ui.routes())
         return app
+
+    async def test_election_page_everywhere(self):
+        """While the election is on, every page is the election page; the page's calls get a 503."""
+        html = {"Accept": "text/html"}
+        with mock.patch.object(self.fake, "role", return_value="unknown"):
+            for path in ("/", "/trip", "/leg/1", "/manual"):
+                r = await self.client.get(path, headers=html, allow_redirects=False)
+                self.assertEqual(r.status, 200, path)
+                self.assertIn("Election in progress", await r.text(), path)
+            r = await self.client.get("/leg/1/state")
+            self.assertEqual(r.status, 503)
+            r = await self.client.get("/role.json")
+            self.assertEqual((await r.json())["role"], "unknown")
+        r = await self.client.get("/trip", headers=html)
+        self.assertNotIn("Election in progress", await r.text())
 
     async def test_plan_finish_and_trip_file(self):
         """Preset a plan, finish it, save the Trip file, fetch the pages."""
@@ -264,6 +379,60 @@ class TestWeb(AioHTTPTestCase):
         r = await self.client.get("/leg/2/state")
         self.assertEqual(r.status, 404)
 
+    async def test_trip_page_flight_and_callsign(self):
+        """The Trip page shows each leg's flight number and its callsign."""
+        f = self.fake.trip.flight(1)
+        f["plan"]["flight"], f["callsign"] = "126", "MPH9A"
+        r = await self.client.get("/trip")
+        page = await r.text()
+        self.assertIn("<th>Flight</th><th>Callsign</th>", page)
+        self.assertIn("<td>126</td><td>MPH9A</td>", page)
+        self.assertIn('data-href="/leg/1"', page)              # (the whole row opens the leg)
+        self.assertNotIn(">Open</a>", page)
+
+    async def test_trip_page_aircraft(self):
+        """Change the aircraft from the Trip page's form; refuse a bad weight."""
+        r = await self.client.post("/trip/aircraft", data={"tail": "n401kz", "dow_kg": "165000"},
+                                   allow_redirects=False)
+        self.assertEqual(r.status, 302, await r.text())
+        a = self.fake.trip.data["aircraft"]
+        self.assertEqual((a["tail"], a["dow_kg"]), ("N401KZ", 165000))
+        r = await self.client.post("/trip/aircraft", data={"mzfw_kg": "1"}, allow_redirects=False)
+        self.assertEqual(r.status, 409)
+        r = await self.client.get("/trip")
+        self.assertIn('name="dow_kg" type="number" value="165000"', await r.text())
+
+    async def test_new_trip_over_a_loading(self):
+        """A new Trip over a loading needs "start anyway"; the page warns, the old one is kept."""
+        self.fake.trip.flight(1)["status"] = "loading"
+        r = await self.client.get("/trip")
+        page = await r.text()
+        self.assertIn("leg 1 (ESSA-EHAM) is loading", page)
+        self.assertIn('name="force"', page)
+        r = await self.client.post("/trip/new", data={"route": "EHAM-KJFK"}, allow_redirects=False)
+        self.assertEqual(r.status, 409)
+        r = await self.client.post("/trip/new", data={"route": "EHAM-KJFK", "force": "1"},
+                                   allow_redirects=False)
+        self.assertEqual(r.status, 302)
+        self.assertIn("/kept/old.json", urllib.parse.unquote(r.headers["Location"]))
+        self.assertEqual(self.fake.trip.route, ["EHAM", "KJFK"])
+        r = await self.client.get(r.headers["Location"])
+        self.assertIn("kept as <code>/kept/old.json</code>", await r.text())
+
+    async def test_fill_with_general_cargo(self):
+        """The Fill button keeps the crew's loads and fills the room left with cargo."""
+        f = self.fake.trip.flight(1)
+        f["plan"] = self.fake.trip.clean(dict(f["plan"], loads=[pmc(1, kg=5000)]), 1)
+        r = await self.client.post("/leg/1/preset",
+                                   json={"name": "fill", "version": f.get("version", 1)})
+        self.assertEqual(r.status, 200, await r.text())
+        s = await r.json()
+        self.assertRegex(s["notice"], r"^\d+ general cargo PMC added$")
+        ids = [ld["id"] for ld in s["plan"]["loads"]]
+        self.assertEqual(ids[0], "P01")
+        self.assertGreater(len(ids), 10)
+        self.assertTrue(s["result"]["ok"], s["result"]["problems"])
+
     async def test_aircraft_data(self):
         """Set the aircraft's tail and weights; refuse a bad weight."""
         r = await self.client.post("/leg/1/aircraft_data",
@@ -273,6 +442,24 @@ class TestWeb(AioHTTPTestCase):
         self.assertEqual((s["aircraft"]["tail"], s["aircraft"]["dow_kg"]), ("N401KZ", 165000))
         r = await self.client.post("/leg/1/aircraft_data", json={"dow_kg": 1})
         self.assertEqual(r.status, 409)
+
+
+class TestSimName(unittest.TestCase):
+    """The sim's name from our frankenrouter's YOUAREON."""
+
+    def test_youareon_names_the_sim(self):
+        """Check only YOUAREON's simulator_name is taken, once per change."""
+        from frankencargo.psxlink import PsxLink  # pylint: disable=import-outside-toplevel,no-name-in-module
+        link = PsxLink("127.0.0.1", 1, None, "0")
+        names = []
+        link.sim_name_handlers.append(names.append)
+        hear = link._on_addon  # pylint: disable=protected-access
+        hear("addon", 'FRANKENROUTER:1:ROUTERINFO:{"simulator_name": "OTHER"}')
+        hear("addon", "FRANKENROUTER:1:YOUAREON:not json")
+        for _ in range(2):
+            hear("addon", 'FRANKENROUTER:1:YOUAREON:{"simulator_name": "FTECH2", "uuid": "x"}')
+        self.assertEqual(names, ["FTECH2"])
+        self.assertEqual(link.ident, "FRANKENCARGO:frankencargo 0")
 
 
 if __name__ == "__main__":

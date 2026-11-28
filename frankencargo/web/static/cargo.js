@@ -39,6 +39,7 @@
       headers: body ? {"Content-Type": "application/json"} : {}, body: body ? JSON.stringify(body) : undefined})
       .then(function (r) {
         if (r.ok) return r.json();
+        if (r.status === 503) location.reload();          // (frankencargo: an election: this page shows it)
         return r.text().then(function (t) { var e = new Error(t || r.statusText); e.status = r.status; throw e; });
       });
   }
@@ -231,9 +232,12 @@
                        lad === "up" ? "LADDER UP" : "LADDER"));
     [["FWD", "FWD CARGO DOOR · RH"], ["AFT", "AFT CARGO DOOR · RH"], ["BULK", "BULK · RH"]].forEach(function (d) {
       var deck = L.decks[d[0]], row = deck.rows[deck.door_row], half = d[0] === "BULK" ? 40 : ((L.lower_door || {}).width || 104) / 2;
-      var x = sx(row.arm - half);
+      var x = sx((d[0] === "BULK" && (L.bulk_door || {}).arm ? L.bulk_door.arm : row.arm) - half);
       svg.appendChild(el("line", {x1: x, y1: 246, x2: x + 2 * half * SC, y2: 246, "class": "door", "data-door": d[0]}));
-      svg.appendChild(el("text", {x: x, y: 342, "class": "door-label", "data-door-label": d[0]}, d[1]));
+      // the aft hold door is close to the bulk door: its label ends at the door, so the two don't overlap
+      var aft = d[0] === "AFT";
+      svg.appendChild(el("text", {x: aft ? x + 2 * half * SC : x, y: 342, "text-anchor": aft ? "end" : "start",
+                                  "class": "door-label", "data-door-label": d[0]}, d[1]));
     });
     // loads (while loading: each one's state -- to come, in transit, securing, secured, offloading, missing)
     var placed = (S.result && S.result.placed) || {};
@@ -628,6 +632,26 @@
       });
       box.appendChild(ask);
     }
+    if (r.ask_rehandle && editable()) {
+      // (Mats) room only behind the cargo aboard: rehandling it costs loading time -- the crew chooses
+      var askr = h("div", {"class": "cg-ask"});
+      var allow = h("button", {"type": "button"}, "Allow rehandling (about " + r.ask_rehandle.minutes + " min more)");
+      allow.addEventListener("click", function () { remember(); draft.rehandle_ok = true; changed(true); });
+      var drop = h("button", {"type": "button"}, "Leave " + r.ask_rehandle.loads.join(" ") + " out");
+      drop.addEventListener("click", function () {
+        remember();
+        draft.loads = draft.loads.filter(function (ld) { return r.ask_rehandle.loads.indexOf(ld.id) < 0; });
+        changed(true);
+      });
+      askr.appendChild(allow);
+      askr.appendChild(drop);
+      box.appendChild(askr);
+    }
+    if (draft.rehandle_ok && editable()) {
+      var norh = h("button", {"type": "button", "class": "cg-link"}, "don't rehandle the cargo aboard");
+      norh.addEventListener("click", function () { remember(); delete draft.rehandle_ok; changed(true); });
+      box.appendChild(h("div", {}, norh));
+    }
     if (r.ask_fuel && editable()) {
       // (Mats) the fuel puts it over the MTOW or the take-off CG out of limits: change the load, the fuel, or go on
       var askf = h("div", {"class": "cg-ask"});
@@ -669,7 +693,7 @@
       if (document.activeElement !== $("f-name")) $("f-name").value = S.template ? S.template.name : "";
       $("cg-title").textContent = S.template ? S.template.name : "";
     }
-    ["b-preset", "b-add", "b-clear", "p-name", "p-special", "b-special"].forEach(function (id) { $(id).disabled = !editable(); });
+    ["b-preset", "b-fill", "b-add", "b-clear", "p-name", "p-special", "b-special"].forEach(function (id) { if ($(id)) $(id).disabled = !editable(); });
     ["b-fwdcg", "b-aftcg"].forEach(function (id) { $(id).hidden = CFG.mode === "template"; $(id).disabled = !editable() || !draft.loads.length; });
     ["f-flight", "f-route", "f-rem", "f-plan", "f-tiedown", "f-sup", "f-units", "f-callsign"].forEach(function (id) { if ($(id)) $(id).disabled = !editable(); });
     // (Mats) the fuel until loading starts
@@ -693,6 +717,11 @@
         (S.sim.chosen === false ? " (choose the simulator before loading)." : ".") :
         (draft.loads.length ? "Planning: not loadable yet (see Result)." : "Planning: add loads or a preset.")),
       loading: "Loading in progress.", done: "Loading complete. Offloading is still possible; New plan starts the next one."}[S.status] || "");
+    var sup = S.live && S.live.support;
+    if (sup && !sup.ready && !S.sim.why)
+      why.textContent = "No safe unloading order as it stands: the ground crew is arranging " +
+        (sup.kind === "jack" ? "a nose gear jack under the nose axle" : "a temporary nose wheel tiedown") +
+        " first (about " + Math.max(1, Math.round((sup.left_s || 0) / 60)) + " min more); unloading then goes on.";
     if (S.live && S.live.hold && S.live.phase !== "done" && !S.sim.why)
       why.textContent = (ul ? "Unloading" : "Loading") + " paused by " + (S.live.hold.by || "?") +
         ": the ground crew finishes what's under way, then waits. Press Resume to carry on.";
@@ -911,12 +940,19 @@
     $("f-tiedown").checked = !!draft.tiedown;
   }
 
+  // (frankencargo) the plan to edit: the server's, with the leg's airline and callsign (kept on the leg, not in
+  // the plan: without them a save emptied the callsign box, leaving only the airline + flight number placeholder)
+  function fromServer() {
+    var d = clone(S.plan || {loads: []});
+    if (S.flight) { d.airline = S.flight.airline || ""; d.callsign = S.flight.callsign_set ? S.flight.callsign : ""; }
+    return d;
+  }
+
   function renderAll() {
     hint();
     if (!S.plan || !draft || (S.plan_id !== lastPlanId)) undo = [];
     lastPlanId = S.plan_id;
-    draft = clone(S.plan || {loads: []});
-    if (S.flight) { draft.airline = S.flight.airline || ""; draft.callsign = S.flight.callsign_set ? S.flight.callsign : ""; }
+    draft = fromServer();
     renderFields(); renderRows(); renderResult(); renderOrder(); drawPlan(); renderPrinter();
   }
 
@@ -991,7 +1027,7 @@
     request("POST", "/plan", body).then(function (resp) {
       msg("");
       S = resp;
-      if (!dirty) { draft = clone(S.plan); renderFields(); }        // (the server's cleaned copy, unless changed since)
+      if (!dirty) { draft = fromServer(); renderFields(); }        // (the server's cleaned copy, unless changed since)
       renderResult(); renderOrder(); drawPlan(); renderRows();
     }).catch(failed).then(function () { saving = false; });
   }
@@ -1077,6 +1113,7 @@
     if (live && !(live.phase === "done" && !live.unload && !live.inspection)) {
       ph = (live.unload ? "UNLOADING" + (live.stop ? " AT " + live.stop : "") : "LOADING") + " · " + ({opening: "DOORS OPENING", loading: live.unload ? "COMING OFF" : "GOING ON",
             closing: "DOORS CLOSING", done: live.unload ? "COMPLETE" : "COMPLETE"}[live.phase] || live.phase.toUpperCase());
+      if (live.support && !live.support.ready) ph += " · WAITING FOR " + (live.support.kind === "jack" ? "THE NOSE GEAR JACK" : "THE TEMPORARY TIEDOWN");
       if (live.paused_why) ph = "PAUSED · " + live.paused_why;
       else if (live.hold) ph = "PAUSED BY " + String(live.hold.by || "").toUpperCase();
       if (live.decision) ph = "WAITING FOR YOUR DECISION";
@@ -1433,6 +1470,7 @@
     var sel = $("p-name");
     Object.keys(CFG.presets).forEach(function (k) { sel.appendChild(h("option", {value: k}, CFG.presets[k])); });
     $("b-preset").addEventListener("click", function () { act("/preset", {name: sel.value}); });
+    if ($("b-fill")) $("b-fill").addEventListener("click", function () { act("/preset", {name: "fill"}); });
     // (Mats) the same loads rearranged for a very forward or aft CG (the server searches; Undo takes it back)
     [["b-fwdcg", "fwd"], ["b-aftcg", "aft"]].forEach(function (b) {
       $(b[0]).addEventListener("click", function () {

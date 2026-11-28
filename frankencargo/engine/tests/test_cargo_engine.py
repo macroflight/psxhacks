@@ -1,6 +1,7 @@
 """The cargo engine (psccfc/cargo): balance, placements, load order, presets."""
 import random
 import unittest
+from unittest import mock
 
 from frankencargo.engine import aircraft, balance, fit, model, sequence
 
@@ -447,6 +448,115 @@ class TestNextLeg(unittest.TestCase):
         self.assertEqual(loading.weights(AC, plan, r, st)["zfw_kg"], AC.dow_kg + 18000)
         self.assertEqual(loading.all_ids(r)[:6], sorted(["T0", "T1", "T2", "T3", "T4", "T5"],
                                                         key=lambda i: r["placed"][i]["arm"]))
+
+    def test_never_placed_where_the_cargo_aboard_walls_it_in(self):
+        # (Mats, 2026-11-28) a long load aboard at the nose and a 40 t one mid-deck: every new pallet went to FL between
+        # them (by the CG balancing) -- then "CAN'T GET PAST THE CARGO ALREADY ABOARD"
+        aboard = [{"id": "L2", "uld": "OUT", "kg": 1000, "l": 450, "w": 10, "h": 10, "pin": "A1+A2+B1+CL+CR",
+                   "aboard": True},
+                  {"id": "L1", "uld": "OUT", "kg": 40000, "l": 470, "w": 130, "h": 20,
+                   "pin": "GL+GR+HL+HR+JL+JR+KL+KR", "aboard": True}]
+        new = [{"id": "N%d" % i, "uld": "PMC", "kg": 3000, "h": 96} for i in range(4)]
+        plan = model.clean_plan(AC, {"loads": aboard + new, "fuel_remaining": 20000, "fuel_planned": 80000,
+                                     "route": "VHHH-PANC"})
+        r = sequence.check_plan(AC, plan)
+        self.assertTrue(r["ok"], r["problems"])
+        walls = {tuple(x) for i in ("L1", "L2") for x in r["placed"][i]["cells"]}
+        for ld in new:
+            c = r["placed"][ld["id"]]
+            self.assertFalse(sequence.path(AC, {"cells": [tuple(x) for x in c["cells"]]}, r["doors"][ld["id"]])
+                             & walls, (ld["id"], c["positions"]))
+
+    def test_rehandling_is_the_crews_choice(self):
+        # (Mats, 2026-11-28) room left only behind the cargo aboard: offered (what comes off, about how long), placed
+        # only when the crew allows rehandling; loading then takes it off first and puts it back
+        from frankencargo.engine import loading
+        aboard = [{"id": "L2", "uld": "OUT", "kg": 1000, "l": 450, "w": 10, "h": 10, "pin": "A1+A2+B1+CL+CR",
+                   "aboard": True},
+                  {"id": "L1", "uld": "OUT", "kg": 6000, "l": 470, "w": 130, "h": 20,
+                   "pin": "GL+GR+HL+HR+JL+JR+KL+KR", "aboard": True}]
+        new = [{"id": "N%02d" % i, "uld": "PMC", "kg": 300, "h": 96} for i in range(13)]
+        base = {"loads": aboard + new, "fuel_remaining": 20000, "fuel_planned": 60000, "route": "VHHH-PANC"}
+        r = sequence.check_plan(AC, model.clean_plan(AC, base))
+        self.assertFalse(r["ok"])
+        offer = r["ask_rehandle"]
+        self.assertTrue(offer["aboard"] and set(offer["aboard"]) <= {"L1", "L2"})
+        self.assertEqual(len(offer["loads"]), 2)
+        self.assertEqual(offer["minutes"], sequence.REHANDLE_MIN * len(offer["aboard"]))
+        self.assertTrue(any("ALLOW REHANDLING" in p for p in r["problems"]))
+        plan = model.clean_plan(AC, dict(base, rehandle_ok=True))
+        self.assertTrue(plan["rehandle_ok"])
+        r = sequence.check_plan(AC, plan)
+        self.assertTrue(r["ok"], (r["problems"], r["unplaced"]))
+        self.assertEqual(r["rehandle"], offer["aboard"])
+        moved = offer["aboard"][0]
+        self.assertIn(moved, r["order"])
+        rng = random.Random(1)
+        with mock.patch.multiple(loading, NO_SHOW=0, STUCK=0, LOADER_BREAKS=0, WEIGHT_OFF=0, PAPERWORK=0, EXTRA=0):
+            st = loading.start(AC, plan, r, 0.0, rng)
+            self.assertIn(moved, st["aboard"])
+            now = 0.0
+            while st["phase"] != "done" and now < 8 * 3600:
+                now += 60
+                loading.tick(AC, plan, r, st, now, rng)
+                self.assertIsNone(st["decision"])
+        self.assertEqual(st["phase"], "done")
+        self.assertEqual(sorted(st["aboard"]), sorted(ld["id"] for ld in aboard + new))
+        texts = [e for e in st.get("trace", []) if e.get("id") == moved and e["k"] == "job"]
+        self.assertEqual([e["dir"] for e in texts], ["out", "in"])
+
+    def test_stop_summary_counts_through_cargo_coming_off(self):
+        # (psxhacks, 2026-11-28) cargo already aboard that comes off at the stop is in its off list and weight
+        aboard = [{"id": "T%d" % i, "uld": "PMC", "kg": 3000, "h": 96, "pin": p, "aboard": True,
+                   "dest": "RJAA" if i < 2 else "KLAX"} for i, p in enumerate(("EL", "ER", "FL", "FR"))]
+        new = [{"id": "N%d" % i, "uld": "PMC", "kg": 2500, "h": 96, "dest": "RJAA"} for i in range(4)]
+        plan = model.clean_plan(AC, {"loads": aboard + new, "fuel_remaining": 30000, "fuel_planned": 80000,
+                                     "route": "PANC-RJAA-KLAX"})
+        r = sequence.check_plan(AC, plan)
+        stop = sequence.stop_summary(AC, plan, r)[0][0]
+        self.assertEqual(sorted(stop["off"]), ["N0", "N1", "N2", "N3", "T0", "T1"])
+        self.assertEqual(stop["kg"], 2 * 3000 + 4 * 2500)
+        self.assertEqual(sorted(stop["through"]), ["T2", "T3"])
+
+class TestFillGeneral(unittest.TestCase):
+    def test_keeps_the_crews_loads_and_fills_what_fits(self):
+        # (Mats, 2026-11-28) "Fill with general cargo": the engine and the car stay, the room left filled -- reachable,
+        # safe, within the MZFW
+        own = [{"id": "ENG", "uld": "OUT", "kg": 9800, "l": 300, "w": 130, "h": 94, "code": "HEA"},
+               {"id": "CAR1", "uld": "PGA", "kg": 1800, "h": 60, "code": "RMD"}]
+        plan = model.clean_plan(AC, {"loads": own, "fuel_remaining": 20000, "fuel_planned": 90000})
+        p, r, added = sequence.fill_general(AC, plan, model.general_fill(random.Random(2)))
+        self.assertTrue(r["ok"], r["problems"])
+        self.assertGreater(len(added), 15)
+        self.assertEqual([ld["id"] for ld in p["loads"][:2]], ["ENG", "CAR1"])
+        self.assertTrue(set(added) <= set(r["placed"]))
+        self.assertLessEqual(AC.dow_kg + sum(ld["kg"] for ld in p["loads"]), AC.mzfw)
+        p2, r2, more = sequence.fill_general(AC, p, model.general_fill(random.Random(3)))   # (full: nothing more)
+        self.assertTrue(r2["ok"])
+        self.assertLessEqual(len(more), 3)
+
+
+class TestListOrderIsPriority(unittest.TestCase):
+    def test_the_last_added_never_squeezes_out_an_earlier_load(self):
+        # (Mats, 2026-11-28) one ULD too many left the long load out and flipped the layout: the loads latest in the
+        # list are what's left out
+        own = [{"id": "BIG", "uld": "OUT", "kg": 12000, "l": 300, "w": 130, "h": 96, "code": "HEA"},
+               {"id": "LONG", "uld": "OUT", "kg": 2000, "l": 480, "w": 10, "h": 10}]
+        pmcs = [{"id": "P%02d" % i, "uld": "PMC", "kg": 1500, "h": 96} for i in range(30)]
+        plan = model.clean_plan(AC, {"loads": own + pmcs, "fuel_remaining": 20000, "fuel_planned": 90000})
+        r = sequence.check_plan(AC, plan)
+        self.assertIn("BIG", r["placed"])
+        self.assertIn("LONG", r["placed"])
+        self.assertTrue(r["unplaced"])
+        self.assertTrue(all(why == sequence.LEFT_OUT for why in r["unplaced"].values()), r["unplaced"])
+        out = sorted(r["unplaced"])
+        self.assertEqual(out, [x["id"] for x in pmcs][-len(out):])          # (the last ones in the list)
+        self.assertNotEqual(r["restriction"], "impossible")
+        # without them the plan checks out as it stands
+        plan2 = model.clean_plan(AC, dict(plan, loads=[ld for ld in plan["loads"] if ld["id"] not in r["unplaced"]]))
+        self.assertTrue(sequence.check_plan(AC, plan2)["ok"])
+
+
 
 
 class TestConairSpecials(unittest.TestCase):

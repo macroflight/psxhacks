@@ -78,6 +78,31 @@ class TestElection(unittest.TestCase):
         self.assertEqual(e.heard(A, {"role": "active"}, now=63), "passive")
 
 
+class TestDuplicateId(unittest.TestCase):
+    """Another frankencargo with our uuid: we take a new one."""
+
+    def test_our_own_id_heard_takes_a_new_one(self):
+        """Check a message under our own uuid gives us a new uuid, kept by the app."""
+        class App:  # pylint: disable=too-few-public-methods
+            """Just enough of frankencargo's App."""
+
+            psx_link = None
+            saved = []
+
+            def uuid_changed(self, me):
+                """Note the new uuid."""
+                self.saved.append(me)
+
+        app = App()
+        node = cluster.Node(app, A)
+        node.received(cluster.message(A, "HELLO", cluster.encode({"role": "active", "seq": 1})))
+        self.assertNotEqual(node.me, A)
+        self.assertEqual((node.election.me, app.saved), (node.me, [node.me]))
+        # (the other one, still on A, is now heard as a peer)
+        node.election.heard(A, {"role": "active", "seq": 1})
+        self.assertIn(A, node.election.peers)
+
+
 class TestStateAndDelta(unittest.TestCase):
     """A passive's Trip follows the active's through STATE and DELTA."""
 

@@ -19,6 +19,11 @@ OPEN_S = {"nose": (150, 210), "side": (90, 140), "FWD": (40, 70), "AFT": (40, 70
 WALK_TO_SIDE_S = (60, 150)
 NOSE_JACK_KG = 22680                # (Boeing WBM) a load over 50,000 lb through the nose door: a nose gear jack first
 NOSE_JACK_S = (480, 780)
+# (Mats) unloading with no order that keeps the CG within the ground limits: the ground crew first puts a nose gear jack
+# under the nose axle (CG too far forward) or arranges a temporary nose wheel tiedown (too far aft, none at the
+# airport), then unloads with that limit relaxed
+TEMP_TIEDOWN_S = (1500, 2700)
+SUPPORT_NAMES = {"jack": "A NOSE GEAR JACK UNDER THE NOSE AXLE", "tiedown": "A TEMPORARY NOSE WHEEL TIEDOWN"}
 WALK_TO_NOSE_S = (90, 180)
 LOADER_S = {"nose": (240, 420), "side": (240, 420), "FWD": (120, 200), "AFT": (120, 200), "BULK": (60, 120)}
 CLOSE_S = {"nose": (150, 210), "side": (90, 140), "FWD": (40, 70), "AFT": (40, 70), "BULK": (25, 40)}
@@ -214,6 +219,11 @@ def start(ac, plan, result, now, rng, speed=1):
     """A new loading state for a finished plan (result: sequence.check_plan's, with cells: see routes). Multi-stop:
     loads marked "aboard" (through cargo from the last leg) are aboard from the start and aren't loaded."""
     doors = {}
+    # (Mats, 2026-11-28: rehandling allowed in the plan) cargo aboard in a new load's way comes off first, nearest its
+    # door first, and goes back in with the order
+    items = _items(result, plan) if result.get("rehandle") else {}
+    for j in sorted(result.get("rehandle") or [], key=lambda j: len(sequence.path(ac, items[j], result["doors"][j]))):
+        doors.setdefault(result["doors"][j], []).append({"id": j, "dir": "out"})
     for i in result["order"]:
         d = result["doors"][i]
         doors.setdefault(d, [])
@@ -261,19 +271,70 @@ def _safe(ac, plan, st, items, extra_in=(), extra_out=()):
         fuels = sequence._fuels(ac, plan, st["mode"], False)
     if not st.get("unload") and st["mode"] == "after" and not any(d["queue"] or d["job"] for d in st["doors"].values()):
         fuels = sequence._fuels(ac, plan, "any", True)
-    base = _cargo(st, items)
-    out = set(extra_out)
-    base = [c for i, c in zip(st["aboard"], base) if i not in out]
-    ins = list(extra_in)
-    for n in range(len(ins) + 1):
-        for combo in itertools.combinations(ins, n):
-            cargo = base + [(st["kg"].get(i, items[i]["kg"]), items[i]["arm"]) for i in combo]
-            for f in fuels:
-                w, arm = balance.weigh(ac, cargo, f)
-                p = balance.ground_check(ac, w, arm, plan["tiedown"])
-                if p:
-                    return p
+    aboard = list(zip(st["aboard"], _cargo(st, items)))
+    ins, outs = list(extra_in), [i for i in dict.fromkeys(extra_out) if i in st["aboard"]]
+    # (psxhacks' fuzzing, 2026-11-28) the loads going out too: one still on its way out while another is already off
+    # (two or three doors working at once) put the CG forward of the ground limit, unchecked
+    for m in range(len(outs) + 1):
+        for gone in itertools.combinations(outs, m):
+            base = [c for i, c in aboard if i not in gone]
+            for n in range(len(ins) + 1):
+                for combo in itertools.combinations(ins, n):
+                    cargo = base + [(st["kg"].get(i, items[i]["kg"]), items[i]["arm"]) for i in combo]
+                    for f in fuels:
+                        w, arm = balance.weigh(ac, cargo, f)
+                        p = balance.ground_check(ac, w, arm, *_ground(plan, st))
+                        if p:
+                            return p
     return None
+
+
+def _severity(ac, plan, st, cargo, fuels):
+    """How far outside the ground limits, summed over these fuel loads (0: safe): nose gear kg short of the minimum
+    (or past the tiedown), kg over its maximum, and the CG forward of the limit (1,000 per % MAC)."""
+    tiedown, jack = _ground(plan, st)
+    out = 0.0
+    for f in fuels:
+        w, arm = balance.weigh(ac, cargo, f)
+        nose = balance.nose_gear_kg(ac, w, arm)
+        if not jack:
+            out += max(0.0, nose - ac.max_nose_kg) + 1000 * max(0.0, ac.fwd_ground_pct - ac.pct_mac(arm))
+        out += max(0.0, -ac.tiedown_max - nose) if tiedown else max(0.0, ac.min_nose_share * w - nose)
+    return out
+
+
+def _better(ac, plan, st, items, i, direction):
+    """Already unsafe now: would this job, done, leave the aircraft less unsafe (the jobs under way not counted)?"""
+    if st.get("strut"):
+        return False
+    fuels = _unload_fuels(ac, plan, st) if st.get("unload") else sequence._fuels(ac, plan, st["mode"], False)
+    now = list(zip(st["aboard"], _cargo(st, items)))
+    base = [c for _, c in now]
+    worse = _severity(ac, plan, st, base, fuels)
+    if worse <= 0:
+        return False
+    after = [c for x, c in now if x != i] if direction == "out" else \
+        base + [(st["kg"].get(i, items[i]["kg"]), items[i]["arm"])]
+    return _severity(ac, plan, st, after, fuels) < worse
+
+
+def _in_the_way(ac, st, items, i, door):
+    """(psxhacks' fuzzing, 2026-11-28) what's aboard between this ULD and its door now -- the doors work their queues
+    side by side, so one door's next may still be waiting behind a ULD another door hasn't got to yet (P15 came off by
+    the side door past PIPE1, aboard in the doorway and due off by the nose door)."""
+    p = sequence.path(ac, items[i], door)
+    if not p:
+        return []
+    return sorted(j for j in st["aboard"] if j != i and j in items and items[j]["deck"] == items[i]["deck"] and
+                  set(items[j]["cells"]) & p)
+
+
+def _ground(plan, st):
+    """(tiedown, jack) for the ground checks: the airport's nose wheel tiedown, or an unloading's support once in
+    place (a temporary tiedown, a nose gear jack)."""
+    sup = st.get("support") or {}
+    ready = sup.get("ready", False)
+    return (bool(plan["tiedown"]) or (ready and sup.get("kind") == "tiedown"), ready and sup.get("kind") == "jack")
 
 
 def _under_way(st):
@@ -317,14 +378,22 @@ def tick(ac, plan, result, st, now, rng, paused=False, psx_doors=None):
     def start_jobs():
         # a question to the crew holds up only new ULDs (Mats): what's under way -- moves, tie-downs, doors, repairs,
         # late ULDs arriving -- goes on meanwhile; with "the loadmaster decides" it's answered at once
+        nonlocal items, by
         if st["decision"] and st.get("auto"):
             ev.extend(auto_decide(ac, plan, result, st, rng))
+            # (psxhacks' fuzzing, 2026-11-28) the answer may have added loads (extra pallets accepted) or moved them:
+            # X1 was in the queues but not in this tick's items/by -- KeyError in the re-plan, every tick
+            items, by = _items(result, plan), {ld["id"]: ld for ld in plan["loads"]}
         # (Mats) "Pause loading": no new ULD is started (nor staged); what's under way finishes, the doors stay open
         if not st["decision"] and not st.get("hold"):
             _start_jobs(ac, plan, result, st, items, by, rng, ev)
             if st["decision"] and st.get("auto"):
                 ev.extend(auto_decide(ac, plan, result, st, rng))
+                items, by = _items(result, plan), {ld["id"]: ld for ld in plan["loads"]}
     start_jobs()
+    # (psxhacks' fuzzing, 2026-11-28) a door may be done now with nothing timed to come (an answer emptied its queue:
+    # "leave it behind"): _step, and so the door closing, only runs at a timed event -- the loading never ended
+    _maybe_close(st, rng, ev)
     mark()
     while st["phase"] not in ("done", "aborted"):
         nxt = _next_time(st)
@@ -361,7 +430,7 @@ def auto_decide(ac, plan, result, st, rng):
         soon = (dec.get("eta") or 0) - st["t"] <= AUTO_WAIT_S
         choice = "last" if "last" in opts else ("wait" if soon or "leave" not in opts else "leave")
     elif dec["kind"] == "stuck":
-        choice = "leave"
+        choice = "leave" if "leave" in opts else "wait"
     elif dec["kind"] == "heavy":
         choice = "takeoff"
     elif dec["kind"] == "extra":
@@ -554,8 +623,14 @@ def _secure(st, by, result, rng, ev):
 def _maybe_close(st, rng, ev):
     sec = st.get("securing", {})
     for name, d in st["doors"].items():
+        if d["state"] == "closed" and d["queue"] and d.get("open_at") is None and not d.get("after_side"):
+            # (psxhacks' fuzzing, 2026-11-28) something for a door already closed -- a late ULD re-planned to it --:
+            # the loadmaster has it opened again (it closed with P11 in its queue and the loading never ended)
+            d["open_at"] = st["t"]
+            ev.append(("door", "%s TO BE OPENED AGAIN FOR %s" % (DOOR_NAMES[name], ", ".join(
+                (x["id"] if isinstance(x, dict) else x) for x in d["queue"]))))
         if d["state"] == "open" and d["loader"] and not d["queue"] and not d["job"] and not d.get("next") and \
-                not st["late"] and \
+                not st["late"] and not st["decision"] and \
                 not any(x["door"] == name for x in sec.values()):
             d["state"], d["until"], d["loader"] = "closing", st["t"] + _u(rng, CLOSE_S[name]) + 60, False
             st["psx_doors"][name] = "closing"
@@ -620,8 +695,15 @@ def _start_jobs(ac, plan, result, st, items, by, rng, ev):
             else:
                 st["kg"][i] = st["kg"].get(i, by[i]["kg"])
         ins, outs = _under_way(st)
-        p = _safe(ac, plan, st, items, extra_in=ins + ([i] if direction == "in" else []),
+        way = _in_the_way(ac, st, items, i, name)
+        p = ("%s IN THE WAY" % " ".join(way)) if way else \
+            _safe(ac, plan, st, items, extra_in=ins + ([i] if direction == "in" else []),
                   extra_out=outs + ([i] if direction == "out" else []))
+        if p and not way and _better(ac, plan, st, items, i, direction):
+            # (psxhacks' fuzzing, 2026-11-28) already unsafe (a ULD found heavier in the paperwork): every job was
+            # blocked, the fix too -- one that leaves the aircraft less unsafe goes ahead
+            _trace_once(st, name, "unsafe_but_better", id=i, door=name, dir=direction, why=p)
+            p = None
         if p:
             if staged:
                 d["queue"].insert(0, i)         # (it can't go in safely now: back in the queue, the usual way)
@@ -678,6 +760,12 @@ def _start_jobs(ac, plan, result, st, items, by, rng, ev):
         st.setdefault("_tr_last", {}).pop(name, None)
         ev.append(("load" if not extra else "hiccup", "%s %s %s%s" % (
             i, "COMING IN THROUGH THE" if direction == "in" else "COMING OUT THROUGH THE", DOOR_NAMES[name], extra)))
+    side = st["doors"].get("side")
+    if any(b[0] == "side" for b in blocked) and side and not side["job"] and not st.get("side_started") and \
+            any(d.get("after_side") for d in st["doors"].values()):
+        # (psxhacks' fuzzing) the main deck door's next ULD can't go: the loadmaster goes on to the nose door rather
+        # than wait there for ever (forward cargo may be what makes it safe)
+        st["side_started"] = True
     preparing = any(d["queue"] and (d["state"] != "open" or not d["loader"]) for d in st["doors"].values())
     if blocked and not preparing and not any(d["job"] for d in st["doors"].values()) and not st["late"]:
         name, i, p = blocked[0]
@@ -697,6 +785,25 @@ def _start_jobs(ac, plan, result, st, items, by, rng, ev):
             return
         st["_reseq"] = sig
         trace(st, "stuck", id=i, why=p, blocked=[list(b) for b in blocked], aboard=sorted(st["aboard"]))
+        if st.get("unload"):
+            # (psxhacks' fuzzing, seed 82) unloading: "leave it behind / offload" means nothing here (it asked for
+            # ever) -- as at the start, the ground crew arranges a nose gear jack (too far forward) or a temporary
+            # nose wheel tiedown (too far aft), once; still stuck after that: wait (look again) or abort
+            kind = "jack" if "FORWARD" in p or "NOSE GEAR OVERLOADED" in p else "tiedown"
+            if not st.get("support") and not (kind == "tiedown" and plan["tiedown"]):
+                dur = _u(rng, NOSE_JACK_S if kind == "jack" else TEMP_TIEDOWN_S)
+                text = "%s CAN'T COME OFF SAFELY NOW (%s): FIRST %s IS ARRANGED (ABOUT %d MIN), THEN UNLOADING GOES ON" % (
+                    i, p, SUPPORT_NAMES[kind], round(dur / 60))
+                st["support"] = {"kind": kind, "until": st["t"] + dur, "ready": False, "why": p, "text": text}
+                trace(st, "support", kind=kind, why=p, until=round(st["t"] + dur, 1))
+                ev.append(("hiccup", text))
+                return
+            st["decision"] = {"kind": "stuck", "id": i, "why": p,
+                              "text": "UNLOADING CAN'T GO ON SAFELY: %s NEXT WOULD GIVE %s -- AND NO OTHER ORDER WORKS. "
+                                      "WAIT (THE GROUND CREW LOOKS AGAIN) OR ABORT?" % (i, p),
+                              "options": ["wait", "abort"]}
+            ev.append(("decision", st["decision"]["text"]))
+            return
         st["decision"] = {"kind": "stuck", "id": i, "why": p,
                           "text": "LOADING CAN'T GO ON SAFELY: %s NEXT WOULD GIVE %s -- AND NO OTHER ORDER WORKS. "
                                   "LEAVE IT BEHIND, OFFLOAD SOMETHING (CHOOSE IN THE OFFLOAD LIST) OR ABORT?" % (i, p),
@@ -842,11 +949,20 @@ def _accept_extra(ac, plan, result, st, rng):
 
 
 def _later_first(st, rank, name, i):
-    """(Multi-stop) cargo for later stops still to come at another door goes in before this one."""
-    return len(set(rank.values())) > 1 and any(
-        (q["id"] if isinstance(q, dict) else q) not in st["late"] and
-        rank.get(q["id"] if isinstance(q, dict) else q, 0) > rank.get(i, 0)
-        for other, od in st["doors"].items() if other != name for q in od["queue"])
+    """(Multi-stop) cargo for later stops next at another door goes in before this one. Only another door's next ULD
+    counts (psxhacks' fuzzing, 2026-11-28: looking at whole queues, two doors each waited for later-stop cargo behind
+    the other's next one, and the loading stood still for ever, silently)."""
+    if len(set(rank.values())) < 2:
+        return False
+    for other, od in st["doors"].items():
+        if other == name:
+            continue
+        nx = (od.get("next") or {}).get("id") or (od["queue"][0] if od["queue"] else None)
+        nx = nx["id"] if isinstance(nx, dict) else nx
+        if nx is not None and nx not in st["late"] and rank.get(nx, 0) > rank.get(i, 0) and \
+                od["state"] == "open" and od["loader"]:
+            return True
+    return False
 
 
 def _stage_next(ac, plan, result, st, items, by, rng, ev, name, d, rank):
@@ -966,20 +1082,31 @@ def _fuel_recheck(ac, plan, result, st, old):
 
 
 def _set_queues(st, result, order):
+    for x in order:                     # (a re-plan may use a door this loading hasn't: the loadmaster goes and opens it)
+        if result["doors"][x] not in st["doors"]:
+            st["doors"][result["doors"][x]] = {"state": "closed", "until": None, "queue": [], "job": None,
+                                               "loader": False, "open_at": st["t"]}
+            st["psx_doors"][result["doors"][x]] = "closed"
     for name, d in st["doors"].items():
         keep = [x for x in d["queue"] if isinstance(x, dict)]
         d["queue"] = keep + [x for x in order if result["doors"][x] == name]
 
 
-def _door_for(c):
-    if c["deck"] != "main":
-        return c["deck"]
-    return "side" if "side" in c["doors"] else "nose"
-
-
 def _stored(c):
     return {"positions": list(c["positions"]), "deck": c["deck"], "arm": round(c["arm"], 1),
             "per_pos_kg": round(c["per_pos_kg"]), "cells": [list(x) for x in c["cells"]]}
+
+
+def _clear_door(ac, c, blocked, prefer=None):
+    """The door a placement can be loaded (or unloaded) through with nothing of `blocked` (cells) in its path:
+    `prefer` if clear, else the nearest clear one; None if none is clear."""
+    from frankencargo.engine import fit
+    ways = c.get("doors") or [] if c["deck"] == "main" else [c["deck"]]
+    clear = [d for d in ways if not (sequence.path(ac, {"cells": [tuple(x) for x in c["cells"]]}, d) & blocked)]
+    if prefer in clear:
+        return prefer
+    near = lambda d: min(x[1] for x in c["cells"]) if d == "nose" else fit.door_distance(ac, c)
+    return min(clear, key=near) if clear else None
 
 
 def _plan_last(ac, plan, result, st, items, by, i):
@@ -990,7 +1117,9 @@ def _plan_last(ac, plan, result, st, items, by, i):
     gone = set(st["missing"]) | set(st["offloaded"])
     cur = result["placed"][i]
     cand_i = fit.candidates(ac, by[i])
-    options = [(None, dict(cur, doors=[result["doors"][i]] if cur["deck"] == "main" else [cur["deck"]]), None)]
+    own = next((c for c in cand_i if sorted(c["positions"]) == sorted(cur["positions"])), None)
+    options = [(None, dict(cur, doors=(own or {}).get("doors") or [result["doors"][i]]) if cur["deck"] == "main" else
+                dict(cur, doors=[cur["deck"]]), None)]
     swaps = []
     for j in rest:
         pj = result["placed"][j]
@@ -1003,10 +1132,16 @@ def _plan_last(ac, plan, result, st, items, by, i):
         placed = {x: result["placed"][x] for x in result["placed"] if x != i and x not in gone}
         doors = dict(result["doors"])
         if j is not None:
-            placed[j], doors[j] = _stored(cj), _door_for(cj)
-        di = _door_for(ci) if j is not None else result["doors"][i]
+            # (psxhacks, 2026-11-28) the swapped ULD's door must have a clear way past the cargo already aboard (the
+            # nose position given "side" took L5 through 8 cars and the PMCs): the one i used there, else the nearest
+            aboard = {tuple(c) for x in st["aboard"] if x in placed for c in placed[x]["cells"]}
+            dj = _clear_door(ac, cj, aboard, prefer=result["doors"][i])
+            if dj is None:
+                continue
+            placed[j], doors[j] = _stored(cj), dj
         others = {tuple(c) for x in placed for c in placed[x]["cells"]}
-        if sequence.path(ac, {"cells": [tuple(c) for c in ci["cells"]]}, di) & others:
+        di = _clear_door(ac, ci, others, prefer=result["doors"][j] if j is not None else result["doors"][i])
+        if di is None:
             continue                                     # (something would stand in its way at the end)
         its = {x: dict(items[x], arm=placed[x]["arm"], cells=[tuple(c) for c in placed[x]["cells"]]) for x in rest}
         before = sequence.precedence(ac, list(its.values()), {x: doors[x] for x in rest})
@@ -1104,6 +1239,9 @@ def decide(ac, plan, result, st, action, rng, ids=None):
         st.setdefault("late_once", {})[i] = True
         st["decision"], st["_result_changed"] = None, True
         ev.append(("lmc", text))
+    elif action == "wait" and dec and dec["kind"] == "stuck":
+        st["decision"], st["_reseq"] = None, None
+        ev.append(("info", "WAITING: THE GROUND CREW LOOKS AGAIN"))
     elif action == "accept" and dec and dec["kind"] == "extra":
         ev += _accept_extra(ac, plan, result, st, rng)
     elif action == "decline" and dec and dec["kind"] == "extra":
@@ -1227,7 +1365,10 @@ def tipped(ac, plan, result, st, fuel_kg):
     if fuel_kg is None or st.get("strut"):
         return False
     w, arm = balance.weigh(ac, _cargo(st, _items(result, plan)), fuel_kg)
-    return balance.nose_gear_kg(ac, w, arm) < 0
+    # (psxhacks' fuzzing, 2026-11-28) with a nose wheel tiedown (the airport's, or a temporary one in place) the tail
+    # only comes down once the tiedown can't hold it: a CG the loading allowed counted as a tip
+    hold = ac.tiedown_max if _ground(plan, st)[0] else 0
+    return balance.nose_gear_kg(ac, w, arm) < -hold
 
 
 # -- the crew's cargo inspection (Mats): after loading, the crew walks the main deck; it may spot a loose strap or a
@@ -1272,28 +1413,56 @@ def start_unload(ac, plan, result, loaded, now, rng, speed=1, fuel_kg=None, team
         rank = model.stop_rank(plan)
         # (Trips) also through cargo the next leg moved elsewhere: off here, loaded again there
         off = {i for i in aboard if rank.get(i) == leg or i in set(also_off)}
-    out = set(off)
-    while True:                                     # (what's in the way of anything coming out comes out too)
-        more = {j for j in aboard if j not in out and any(
-            set(items[j]["cells"]) & sequence.path(ac, items[i], result["doors"][i]) for i in out
-            if items[i]["deck"] == items[j]["deck"])}
-        if not more:
+    fuels = _unload_fuels(ac, plan, {"fuel_actual": fuel_kg})
+    tied = plan["tiedown"] and not loaded.get("strut")
+    loaded_by = {i: result["doors"][i] for i in aboard}
+    best = _unload_doors(ac, by, items, aboard, loaded_by)
+
+    def attempt(door_of, tiedown, jack):
+        out = set(off)
+        while True:                                 # (what's in the way of anything coming out comes out too)
+            more = {j for j in aboard if j not in out and any(
+                set(items[j]["cells"]) & sequence.path(ac, items[i], door_of[i]) for i in out
+                if items[i]["deck"] == items[j]["deck"])}
+            if not more:
+                break
+            out |= more
+        its = [dict(items[i], kg=kg[i], door=door_of[i]) for i in aboard if i in out]
+        stay = [(kg[i], items[i]["arm"]) for i in aboard if i not in out]
+        order, why = sequence.find_unload_order(ac, plan, its, fuels, tiedown, base=stay, jack=jack)
+        return order, why, [i for i in aboard if i in out and i not in off]
+
+    # (psxhacks, 2026-11-28) the doors they came in by, else whichever door each can use with the least in its way (a
+    # nose position loaded by the side door needn't wait for everything between it and that door)
+    tries = [(loaded_by, tied, False, None)] + ([(best, tied, False, None)] if best != loaded_by else [])
+    order = None
+    for door_of, tiedown, jack, support in tries:
+        order, why, rehandle = attempt(door_of, tiedown, jack)
+        if order is not None:
             break
-        out |= more
-    rehandle = [i for i in aboard if i in out and i not in off]
-    its = [dict(items[i], kg=kg[i], door=result["doors"][i]) for i in aboard if i in out]
-    stay = [(kg[i], items[i]["arm"]) for i in aboard if i not in out]
-    probe = {"fuel_actual": fuel_kg}
-    order, why = sequence.find_unload_order(ac, plan, its, _unload_fuels(ac, plan, probe),
-                                            plan["tiedown"] and not loaded.get("strut"), base=stay)
+    first_why = why
     if order is None:
-        return None, why
+        # (Mats) no safe order as it stands: a nose gear jack (too far forward) or, at an airport without one, a
+        # temporary nose wheel tiedown (too far aft) -- it takes time, then the limit is relaxed
+        kinds = ["jack", "tiedown"] if "FORWARD" in why or "NOSE GEAR OVERLOADED" in why else ["tiedown", "jack"]
+        for kind in kinds:
+            if kind == "tiedown" and plan["tiedown"]:
+                continue
+            for door_of, _, _, _ in tries:
+                order, why, rehandle = attempt(door_of, tiedown=tied or kind == "tiedown", jack=kind == "jack")
+                if order is not None:
+                    support = kind
+                    break
+            if order is not None:
+                break
+    if order is None:
+        return None, first_why
     doors = {}
     for i in order:
-        doors.setdefault(result["doors"][i], []).append({"id": i, "dir": "out", "final": i in off})
+        doors.setdefault(door_of[i], []).append({"id": i, "dir": "out", "final": i in off})
     for i in reversed(order):                       # (rehandled ones back in, the last out first in)
         if i in rehandle:
-            doors[result["doors"][i]].append({"id": i, "dir": "in"})
+            doors[door_of[i]].append({"id": i, "dir": "in"})
     if not doors:
         return None, "NOTHING TO COME OFF HERE"
     order = [i for i in order if i in off]
@@ -1307,12 +1476,41 @@ def start_unload(ac, plan, result, loaded, now, rng, speed=1, fuel_kg=None, team
           "psx_doors": psx, "finished_at": None,
           "strut": loaded.get("strut", False), "rehandle": rehandle,
           "stop": model.plan_stops(plan)[leg] if leg is not None else None}
+    if support:
+        dur = _u(rng, NOSE_JACK_S if support == "jack" else TEMP_TIEDOWN_S)
+        st["support"] = {"kind": support, "until": dur, "ready": False, "why": first_why,
+                         "text": "NO SAFE UNLOADING ORDER AS IT STANDS (%s): FIRST %s IS ARRANGED (ABOUT %d MIN), THEN "
+                                 "UNLOADING GOES ON" % (first_why, SUPPORT_NAMES[support], round(dur / 60))}
     return st, None
 
 
+def _unload_doors(ac, by, items, aboard, loaded_by):
+    """{id: door} for unloading: on the main deck, of the doors a ULD can use, the one with the fewest others aboard
+    in its way (the one it came in by when that's as good)."""
+    from frankencargo.engine import fit
+    out = dict(loaded_by)
+    for i in aboard:
+        if items[i]["deck"] != "main" or not all(k in by[i] for k in ("l", "w", "h")):
+            continue
+        ways = fit.main_doors(ac, by[i])
+        if len(ways) < 2:
+            continue
+        cost = lambda d: (sum(1 for j in aboard if j != i and items[j]["deck"] == "main" and
+                              set(items[j]["cells"]) & sequence.path(ac, items[i], d)), d != loaded_by[i])
+        out[i] = min(ways, key=cost)
+    return out
+
+
 def _untie(st, by, rng, ev):
-    """Free teams start untying the next loads due off, door by door in order (not held ones)."""
+    """Free teams start untying the next loads due off, door by door in order (not held ones) -- once the support
+    (a nose gear jack, a temporary tiedown) is in place, when one is needed."""
     t = st["t"]
+    sup = st.get("support")
+    if sup and not sup.get("ready"):
+        if t < sup["until"]:
+            return
+        sup["ready"] = True
+        ev.append(("info", "%s IS IN PLACE: UNLOADING GOES ON" % SUPPORT_NAMES[sup["kind"]][2:]))
     for name, d in st["doors"].items():
         g = _group(name)
         for q in d["queue"]:
@@ -1497,9 +1695,12 @@ INSIDE_AT_LOWER = 0.35
 
 
 def door_arm(ac, door):
-    """Where a door is along the aircraft (inches): the side door's, a hold door's row; the nose door at the nose."""
+    """Where a door is along the aircraft (inches): the side door's, a hold door's row; the nose door at the nose; the
+    bulk door its own station."""
     if door == "nose":
         return ac.decks["main"]["rows"][0]["arm"] - 63
+    if door == "BULK" and ac.bulk["door"].get("arm"):
+        return ac.bulk["door"]["arm"]
     deck = {"side": "main"}.get(door, door)
     return ac.decks[deck]["rows"][ac.decks[deck]["door_row"]]["arm"]
 

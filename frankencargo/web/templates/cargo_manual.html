@@ -79,7 +79,7 @@
     <ol class="steps">
       <li>On the <b>Trip</b> page, start a <b>New Trip</b> with its route (two airports for a single flight, more for a
         multi-stop journey) and airline, or load one you saved.</li>
-      <li>Open the first leg. Under <b>Aircraft</b>, choose <b>PSX</b> (or the simulated aircraft) and check the tail
+      <li>Open the first leg (click its row). Under <b>Aircraft</b>, choose <b>PSX</b> (or the simulated aircraft) and check the tail
         number and weights; under <b>Flight data</b> the flight number, callsign and supernumeraries.</li>
       <li>Build the load: add loads, or start from a preset. Note the <b>load in kg</b> (the result's <i>Loads</i>
         line) for your flight plan.</li>
@@ -123,17 +123,21 @@
     <h2 id="trips">The Trip and its legs</h2>
     <p>A <b>Trip</b> is a journey for one aircraft: a route of two or more airports -- a loop is fine, e.g.
       <b>ESSA-EHAM-KMIA-EHAM-ESSA</b> -- with a leg between each (ESSA-EHAM, EHAM-KMIA, ...). frankencargo holds one Trip at
-      a time; <b>New Trip</b> or <b>Load a Trip from a file</b> replaces it (save it first to keep it), not while a leg is
-      loading or has cargo aboard. A Trip loaded from a file with a loading under way comes back with that leg's plan
-      finished, not loaded.</p>
+      a time; <b>New Trip</b> or <b>Load a Trip from a file</b> replaces it. An unfinished Trip is kept first in
+      <code>saved/</code> beside the working copy, named after its route, how far it got and the time (the name <b>Save
+      the Trip to a file</b> gives it too). While a leg is loading or has cargo aboard the page warns, and <b>Start
+      anyway</b> has to be ticked: the loading stops and the cargo aboard is forgotten (the simulated aircraft starts
+      empty; PSX's weights stay as they are). A Trip loaded from a file with a loading under way comes back with that
+      leg's plan finished, not loaded.</p>
     <ul>
-      <li><b>The aircraft</b> is the Trip's: tail number, empty weight, MZFW and MTOW, changed on any leg's page under
-        <b>Aircraft</b> while nothing is loading or aboard (every plan is checked again). The MZFW is enforced; the MTOW is
+      <li><b>The aircraft</b> is the Trip's: tail number, empty weight, MZFW and MTOW, changed on the Trip page or on any
+        leg's page under <b>Aircraft</b> while nothing is loading or aboard. Every plan is checked again, and a changed
+        weight takes every planned leg not yet loaded back to draft: check its cargo still fits and finish it again. The MZFW is enforced; the MTOW is
         checked with the fuel and shown on the loadsheet. There's no landing weight check: that's the flight planner's.</li>
       <li><b>The airline</b> (Atlas Air GTI, Martinair MPH, Cargolux CLX, CONAIR BAN) is the Trip's, chosen with
         <b>New Trip</b>; the legs show it.</li>
       <li><b>Flight data</b> per leg: <b>Flight number</b>, <b>Callsign</b> (the airline's ICAO code plus the flight
-        number, e.g. MPH126, unless you type another; the leg's title and the Trip page show it),
+        number, e.g. MPH126, unless you type another; the leg's title shows it, the Trip page shows both),
         <b>SUPRNMRY</b> (non-crew carried: repositioning pilots, mechanics, loadmasters, couriers, penguin handlers ...),
         and the fuel. The route comes from the Trip.</li>
       <li>A leg's ULDs can go to any airport the Trip visits later: <b>Off at</b> lists them (an airport visited twice is
@@ -200,6 +204,13 @@
       <li><b>Load preset</b> replaces the loads with a ready-made load (general cargo, supercars, an engine through the nose
         door, long pipes and a wide machine, a light load, a CONAIR special charter, or a random load of general goods: <b>light</b> (about 25-40 t),
         <b>medium</b> (55-75 t) or <b>heavy</b> (within a few tonnes of the maximum zero fuel weight)).</li>
+      <li><b>Fill with general cargo</b> keeps the loads you have and fills the room left with general cargo PMCs (main
+        deck, then the holds), only as many as can be loaded and still give a plan that checks out, within the MZFW --
+        e.g. add the big or heavy loads first, then fill. The list order is the priority: if more is added than fits,
+        the loads last in the list are the ones left out ("no room: left out"), never a big or awkward load added
+        before.</li>
+      <li>If new loads fit only behind cargo already aboard (an earlier leg's), the plan says which aboard ULDs would have
+        to come off and go back on, and about how long that takes: <b>Allow rehandling</b>, or <b>Leave them out</b>.</li>
       <li><b>Very forward CG</b> / <b>Very aft CG</b> rearrange the plan's loads for a zero fuel weight CG as near the
         forward or aft limit as still checks out -- safe on the ground at every step of the loading -- and pin each load
         where it ends up (Undo takes it back). How far forward a light load can go is limited by the empty aircraft's
@@ -383,7 +394,12 @@
     <ul>
       <li>Everything comes off, in an order in which nothing still aboard stands in a load's way and every step is safe on
         the ground with the fuel really on board: taking the forward holds off first is how a 747F sits on its tail.
-        Perishables, mail, live animals and valuables come off first, safety permitting.</li>
+        Perishables, mail, live animals and valuables come off first, safety permitting. A main deck ULD comes off
+        through the door it came in by or, when that has more in its way, the other one it fits through.</li>
+      <li>If no order keeps the aircraft safe on the ground, the ground crew first puts <b>a nose gear jack under the nose
+        axle</b> (the centre of gravity too far forward; about 8-13 minutes) or, at an airport without a nose wheel tiedown,
+        arranges <b>a temporary tiedown</b> (too far aft; about 25-45 minutes). The log says so; nothing is untied until
+        it's in place, and then unloading goes on with that limit relaxed.</li>
       <li>Tie-down teams untie ahead; the doors roll out loads already untied. Hiccups: a lock that won't come free, a
         customs hold (the ULD stays aboard until released), damage found as it comes off.</li>
       <li>The floor plan shows what's aboard, untying, coming off and off; the ramp what comes off next. PSX's zero fuel
@@ -530,6 +546,9 @@
     <div class="cl">
       <h3>2026-11-28</h3>
       <ul>
+        <li>The lower deck doors are where Boeing has them (a real loadmaster spotted it): the forward hold door at 12P
+          (STA 615), the aft hold door at 42P (STA 1865), the bulk door at STA 2007 -- on the floor plan, and for the
+          order the holds are loaded and unloaded in. They were at 21P and 32P.</li>
         <li>frankencargo: Flight Centre's Cargo as a psxhacks addon. A Trip in a file instead of Planned Flights, the
           aircraft's weights in the Trip instead of Airframes, PSX's weights, doors and printer written directly, a tail
           tip lifts PSX's nose (no EICAS warning), and in a shared cockpit one frankencargo runs the cargo while the
