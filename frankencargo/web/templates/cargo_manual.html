@@ -546,6 +546,12 @@
     <div class="cl">
       <h3>2026-11-28</h3>
       <ul>
+        <li>Taking a ULD off during loading no longer gets stuck: what stands in its way comes off in the order it can
+          (one in another's way first), a ULD still rolling in when the offload was decided counts too, and cargo found in
+          the way later comes off first and goes back in afterwards. "Leave it behind" is no longer offered for a ULD
+          that's coming off (it did nothing, and the question came back for ever).</li>
+        <li>A ULD found heavier in the paperwork than its position (or its ULD) may take is asked about (take it off or
+          abort), not flown there. Each ULD's paperwork is checked once, not again when it's rehandled.</li>
         <li>Load Control no longer offers an extra pallet during an unloading (when a ULD that was in the way goes back
           in at a stop): nobody could answer it there, and the stop never finished. The ground crew's questions during
           an unloading can be answered (they were refused).</li>

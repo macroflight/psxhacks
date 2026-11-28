@@ -469,6 +469,15 @@ class TestTeamsAndTrouble(unittest.TestCase):
         self.assertTrue(st["offloaded"])
 
 
+    def test_paperwork_over_the_position_limit_is_asked(self):
+        # (psxhacks' campaign, seed 6) heavier in the paperwork than its position (CR: 4,808 kg) takes: asked, and the
+        # loadmaster takes it off -- it was flown there
+        loads = [pmc(1, "CR", kg=4600), pmc(2), pmc(3)]
+        st, evs = self.load(loads, auto=True, PAPERWORK=1.0, PAPERWORK_S=(10, 20))
+        texts = [t for _, t in evs]
+        self.assertTrue(any("HEAVIER THAN DECLARED, AND NOW OVER THE LIMIT OF POSITION CR" in t for t in texts), texts)
+        self.assertIn("P1", st["offloaded"])
+
 class TestDoorsReopen(unittest.TestCase):
     """(psxhacks' fuzzing, 2026-11-28) a late ULD re-planned to a door that had closed: P11 sat in the closed side
     door's queue and the loading never ended."""
@@ -1078,3 +1087,28 @@ class TestLadder(unittest.TestCase):
         self.assertEqual(lad({"side": door(job="F", queue=["B"])}, aboard=["F", "B", "A"], **un), "up")
         self.assertEqual(lad({"side": door(queue=["B"])}, aboard=["B", "A"], **un), "up")
         self.assertEqual(lad({"side": door(queue=["A"])}, aboard=["A"], **un), "down")
+
+
+class TestWayOutOrder(unittest.TestCase):
+    def test_one_in_anothers_way_comes_out_first(self):
+        # (psxhacks' campaign, seed 419) a 20 ft PGA across C-D has the longer way to the nose door, yet stands in the
+        # way of a PMC at EL: it comes out first (by path length it came second, and the offload asked for ever)
+        from frankencargo.engine import sequence
+        items = {"P11": {"cells": [("main", 3, "L"), ("main", 3, "R"), ("main", 4, "L"), ("main", 4, "R")]},
+                 "P01": {"cells": [("main", 5, "L")]},
+                 "P26": {"cells": [("main", 0, "L")]}}
+        near = lambda j: len(sequence.path(AC, items[j], "nose"))      # noqa: E731
+        self.assertGreater(near("P11"), near("P01"))
+        self.assertEqual(loading._way_out_order(AC, items, "nose", set(items), near), ["P26", "P11", "P01"])
+
+
+class TestRehandleWay(unittest.TestCase):
+    def test_cargo_in_the_way_of_one_coming_off_comes_off_first_and_back_after(self):
+        items = {"P1": {"cells": [("main", 3, "R")], "doors": ["nose", "side"]},
+                 "P3": {"cells": [("main", 7, "R")], "doors": ["nose", "side"]}}
+        st = {"aboard": {"P1": True, "P3": True},
+              "doors": {"side": {"queue": [{"id": "P1", "dir": "out", "final": True}, "P9"], "job": None}}}
+        self.assertTrue(loading._rehandle_way(AC, st, items, "side", ["P3"]))
+        self.assertEqual(st["doors"]["side"]["queue"], [{"id": "P3", "dir": "out"}, {"id": "P1", "dir": "out", "final": True},
+                                                        {"id": "P3", "dir": "in"}, "P9"])
+        self.assertFalse(loading._rehandle_way(AC, st, items, "side", ["P3"]))       # (already scheduled)

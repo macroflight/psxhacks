@@ -362,7 +362,7 @@ def tick(ac, plan, result, st, now, rng, paused=False, psx_doors=None):
         st["_ev_times"] = [st["t"]] * len(ev)
         return ev
     dec = st.get("decision")
-    if dec and dec.get("kind") == "stuck" and "leave" not in dec.get("options", []):
+    if dec and dec.get("kind") == "stuck" and not {"leave", "wait"} & set(dec.get("options", [])):
         st["decision"] = None               # (a stuck loading from before re-sequencing existed: look again)
     if paused or st["phase"] in ("done", "aborted"):
         return ev
@@ -478,6 +478,19 @@ def _next_time(st):
     return min(ts) if ts else None
 
 
+def _limit_issue(ac, result, by, i, kg):
+    """(psxhacks' campaign, seed 6) a ULD found heavier: over its position's limit (or its ULD's rating) where it
+    stands? -- it was flown at CR with 5,590 kg where the limit is 4,808."""
+    rating = ac.ulds.get(by[i]["uld"], {}).get("max_kg")
+    if rating and kg > rating:
+        return "OVER ITS ULD'S MAXIMUM GROSS WEIGHT (%s KG)" % "{:,}".format(rating)
+    names = result["placed"][i]["positions"]
+    for x in names:
+        if kg / len(names) > ac.positions[x].max_kg + 0.5:
+            return "OVER THE LIMIT OF POSITION %s (%s KG)" % (x, "{:,}".format(ac.positions[x].max_kg))
+    return None
+
+
 def _paperwork(ac, plan, result, st, items, by, ev):
     """Paperwork checks due now: a ULD aboard is heavier than declared -- an LMC; if that makes the aircraft unsafe on
     the ground or over the MZFW, the crew is asked: take it off again, or abort."""
@@ -494,7 +507,7 @@ def _paperwork(ac, plan, result, st, items, by, ev):
         trace(st, "paperwork", id=i, old=old, new=kg)
         ev.append(("lmc", "LOAD CONTROL: PAPERWORK CHECK -- %s WEIGHS %s KG, NOT %s AS DECLARED (LMC %+d KG)" % (
             i, "{:,}".format(kg), "{:,}".format(old), kg - old)))
-        p = _safe(ac, plan, st, items)
+        p = _limit_issue(ac, result, by, i, kg) or _safe(ac, plan, st, items)
         if not p and weights(ac, plan, result, st)["zfw_kg"] > ac.mzfw:
             p = "ZFW OVER THE MAXIMUM"
         if p and not st["decision"]:
@@ -567,7 +580,9 @@ def _step(ac, plan, result, st, items, by, rng, ev):
                 if not st.get("unload") and not st.get("extra_asked") and not st["decision"] and \
                         rng.random() < _odds(st, "EXTRA"):
                     _ask_extra(ac, plan, result, st, items, by, rng, ev)
-                if not st.get("unload") and rng.random() < _odds(st, "PAPERWORK"):
+                if not st.get("unload") and i not in st.get("paperwork", {}) and \
+                        not any(x["id"] == i and x["why"] == "WEIGHT (PAPERWORK)" for x in st["lmc"]) and \
+                        rng.random() < _odds(st, "PAPERWORK"):        # (once per ULD: not again when rehandled)
                     # (Mats) someone checks the paperwork later: it's heavier than declared
                     kg0 = st["kg"].get(i, by[i]["kg"])
                     st.setdefault("paperwork", {})[i] = [t + _u(rng, PAPERWORK_S),
@@ -804,6 +819,23 @@ def _start_jobs(ac, plan, result, st, items, by, rng, ev):
                               "text": "UNLOADING CAN'T GO ON SAFELY: %s NEXT WOULD GIVE %s -- AND NO OTHER ORDER WORKS. "
                                       "WAIT (THE GROUND CREW LOOKS AGAIN) OR ABORT?" % (i, p),
                               "options": ["wait", "abort"]}
+            ev.append(("decision", st["decision"]["text"]))
+            return
+        head = st["doors"][name]["queue"][:1]
+        way = _in_the_way(ac, st, items, i, name) if i in st["aboard"] else []
+        if way and _rehandle_way(ac, st, items, name, way):
+            ev.append(("hiccup", "TAKING %s OFF: %s IN THE WAY -- %s COME%s OFF FIRST AND GO%s BACK IN AFTERWARDS" % (
+                i, " ".join(way), " ".join(way), "S" if len(way) == 1 else "", "ES" if len(way) == 1 else "")))
+            trace(st, "rehandle_way", id=i, door=name, way=way)
+            return
+        if (head and isinstance(head[0], dict) and head[0].get("dir") == "out") or i in st["aboard"]:
+            # (psxhacks' campaign, seed 419) a ULD coming off (rehandled out of the way, or offloaded): "leave it
+            # behind" did nothing for it and the question came back at once, for ever
+            st["decision"] = {"kind": "stuck", "id": i, "why": p,
+                              "text": "LOADING CAN'T GO ON SAFELY: TAKING %s OFF NEXT WOULD GIVE %s -- AND NO OTHER "
+                                      "ORDER WORKS. WAIT (THE GROUND CREW LOOKS AGAIN), OFFLOAD SOMETHING (CHOOSE IN "
+                                      "THE OFFLOAD LIST) OR ABORT?" % (i, p),
+                              "options": ["wait", "offload", "abort"]}
             ev.append(("decision", st["decision"]["text"]))
             return
         st["decision"] = {"kind": "stuck", "id": i, "why": p,
@@ -1301,6 +1333,41 @@ def decide(ac, plan, result, st, action, rng, ids=None):
     return ev
 
 
+def _rehandle_way(ac, st, items, door, way):
+    """A ULD coming off finds cargo aboard in its way (it came in after the offload was planned): that comes off
+    first, ahead of the door's outgoing ULDs, and goes back in after theirs go back in. False if it can't (not all
+    aboard, already scheduled, or it can't use this door)."""
+    d = st["doors"][door]
+    pending = {x["id"] for x in d["queue"] if isinstance(x, dict)} | ({d["job"]["id"]} if d["job"] else set())
+    if not all(j in st["aboard"] and j not in pending and door in items[j]["doors"] for j in way):
+        return False
+    order = _way_out_order(ac, items, door, way, lambda j: len(sequence.path(ac, items[j], door)))
+    q = d["queue"]
+    k1 = 0
+    while k1 < len(q) and isinstance(q[k1], dict) and q[k1]["dir"] == "out":
+        k1 += 1
+    k2 = k1
+    while k2 < len(q) and isinstance(q[k2], dict) and q[k2]["dir"] == "in":
+        k2 += 1
+    d["queue"] = [{"id": j, "dir": "out"} for j in order] + q[:k2] + \
+        [{"id": j, "dir": "in"} for j in reversed(order)] + q[k2:]
+    return True
+
+
+def _way_out_order(ac, items, door, ids, near):
+    """These ULDs in the order they can come out through the door: one standing in another's way first (psxhacks'
+    campaign, seed 419: 'nearest the door first' by path length took P01 out before P11, which was in its way -- the
+    loading asked for ever); among the free ones the nearest first."""
+    left, out = set(ids), []
+    paths = {j: sequence.path(ac, items[j], door) for j in left}
+    while left:
+        free = [j for j in left if not any(set(items[k]["cells"]) & paths[j] for k in left if k != j)]
+        j = min(free or left, key=lambda x: (near(x), x))
+        out.append(j)
+        left.discard(j)
+    return out
+
+
 def offload(ac, plan, result, st, ids, rng):
     """Takes these loads off (aboard, or still to come: then just not loaded): whatever stands between them and their
     door comes off first, nearest the door first, and goes back in afterwards -- once per door for all of them (Mats:
@@ -1325,8 +1392,12 @@ def offload(ac, plan, result, st, ids, rng):
     for door, targets in per_door.items():
         d = st["doors"][door]
         pending = {x["id"] for x in d["queue"] if isinstance(x, dict)}
+        coming = set()
         if d["job"]:
-            pending.add(d["job"]["id"])
+            if d["job"]["dir"] == "in":
+                coming.add(d["job"]["id"])      # (rolling in now: aboard in a moment -- it may be in the way, too)
+            else:
+                pending.add(d["job"]["id"])
         if d.get("next"):
             nx = d.pop("next")["id"]               # (staged on the loader: back into the queue first)
             if nx not in targets:
@@ -1334,14 +1405,16 @@ def offload(ac, plan, result, st, ids, rng):
         targets = [i for i in targets if i not in pending]
         if not targets:
             continue
-        blockers = set()
-        for i in targets:
-            p = sequence.path(ac, items[i], door)
-            blockers |= {j for j in st["aboard"] if j not in targets and j not in pending and
-                         result["doors"].get(j) == door and set(items[j]["cells"]) & p}
-        # nearest the door first: the one whose own way out is shortest
-        near = lambda j: len(sequence.path(ac, items[j], door))
-        blockers = sorted(blockers, key=near)
+        # what stands in a target's way -- and in that one's way, and so on -- comes off
+        blockers, todo = set(), list(targets)
+        while todo:
+            p = sequence.path(ac, items[todo.pop()], door)
+            new = {j for j in set(st["aboard"]) | coming if j not in targets and j not in pending and
+                   j not in blockers and result["doors"].get(j) == door and set(items[j]["cells"]) & p}
+            blockers |= new
+            todo += sorted(new)
+        near = lambda j: len(sequence.path(ac, items[j], door))        # noqa: E731
+        blockers = _way_out_order(ac, items, door, blockers, near)
         targets = sorted(targets, key=near)
         jobs = [{"id": j, "dir": "out"} for j in blockers] + [{"id": i, "dir": "out", "final": True} for i in targets] + \
                [{"id": j, "dir": "in"} for j in reversed(blockers)]
