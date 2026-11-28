@@ -429,12 +429,12 @@
       });
     }
     if (multiStop()) {
-      // which colour is which stop
-      svg.appendChild(el("text", {x: 1010, y: 20, "class": "pos-label"}, "OFF AT"));
+      // which colour is which stop -- on the legend row between the decks (top right is the CG's and the weights')
+      svg.appendChild(el("text", {x: 1010, y: 236, "class": "pos-label"}, "OFF AT"));
       stops().slice(1).forEach(function (s, k) {
         var x = 1060 + k * 80;
-        svg.appendChild(el("rect", {x: x, y: 11, width: 16, height: 10, fill: STOP_COLORS[k % STOP_COLORS.length]}));
-        svg.appendChild(el("text", {x: x + 20, y: 20, "class": "pos-label"}, s === "REMAIN" ? "STAYS" : s));
+        svg.appendChild(el("rect", {x: x, y: 227, width: 16, height: 10, fill: STOP_COLORS[k % STOP_COLORS.length]}));
+        svg.appendChild(el("text", {x: x + 20, y: 236, "class": "pos-label"}, s === "REMAIN" ? "STAYS" : s));
       });
     }
     // every door by its state: the loading's while loading, else the aircraft's own (simulated, or PSX's)
@@ -666,7 +666,7 @@
     }
     ["b-preset", "b-add", "b-clear", "p-name", "p-special", "b-special"].forEach(function (id) { $(id).disabled = !editable(); });
     ["b-fwdcg", "b-aftcg"].forEach(function (id) { $(id).hidden = CFG.mode === "template"; $(id).disabled = !editable() || !draft.loads.length; });
-    ["f-flight", "f-route", "f-rem", "f-plan", "f-tiedown", "f-sup", "f-units", "f-airline", "f-callsign"].forEach(function (id) { if ($(id)) $(id).disabled = !editable(); });
+    ["f-flight", "f-route", "f-rem", "f-plan", "f-tiedown", "f-sup", "f-units", "f-callsign"].forEach(function (id) { if ($(id)) $(id).disabled = !editable(); });
     // (Mats) the fuel until loading starts
     ["f-rem", "f-plan"].forEach(function (id) {
       $(id).disabled = !(S.sim.usable && !S.sim.readonly && (S.status === "draft" || S.status === "finished"));
@@ -885,6 +885,7 @@
       Object.keys(CFG.airlines || {}).forEach(function (k) { al.appendChild(h("option", {value: k}, CFG.airlines[k] + " (" + k + ")")); });
     }
     if (al && document.activeElement !== al) al.value = draft.airline || "";
+    if (al) { al.disabled = true; al.title = "The Trip's airline, chosen when the Trip was made"; }   // (frankencargo)
     var cs = $("f-callsign");
     if (cs && document.activeElement !== cs) {
       cs.value = draft.callsign || "";

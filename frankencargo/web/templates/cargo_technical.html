@@ -2,7 +2,7 @@
 <html>
 <head>
   <meta charset="utf-8">
-  <title>Cargo technical data -- PSCC Flight Centre</title>
+  <title>Cargo technical data -- frankencargo</title>
   {% include "_head.html" %}
   <style>
     .ct h2 { margin-top: 1.6em; }
@@ -20,7 +20,7 @@
   <div class="pscc-page ct">
     <p><a href="{{ path_prefix }}/trip">&larr; Trip</a> · <a href="{{ path_prefix }}/manual">Manual</a></p>
     <h1>Cargo technical data: limits and assumptions</h1>
-    <p class="note">Every figure Flight Centre's 747-400F cargo planner uses, where it comes from, and what's an estimate --
+    <p class="note">Every figure frankencargo's 747-400F cargo planner uses, where it comes from, and what's an estimate --
       for review by a real loadmaster. The figures on this page are read from the running code and data, so they are what's
       in use. <b>Flight simulation only, not approved for real weight and balance.</b>
       <span class="src">SOURCE</span> = from a published document, <span class="est">ESTIMATE</span> = our own figure.</p>
@@ -92,7 +92,7 @@
 
     <h2 id="floor">Floor loading</h2>
     <table>
-      <tr><th>Limit</th><th>Value</th><th>Source</th><th>In Flight Centre</th></tr>
+      <tr><th>Limit</th><th>Value</th><th>Source</th><th>In frankencargo</th></tr>
       <tr><td>Main deck running load (nose / forward / wing / aft / tail)</td><td>85 / 170 / 290 / 170 / 36 lb/in<br><small>(15 / 30 / 52 / 30 / 6 kg/cm)</small></td><td><span class="src">SOURCE</span> <a href="#s3">3</a></td><td>not checked yet (the per-position limits above follow from it)</td></tr>
       <tr><td>Lower hold running load</td><td>116 lb/in (21 kg/cm); 78 near the aft end</td><td><span class="src">SOURCE</span> <a href="#s3">3</a></td><td>not checked yet</td></tr>
       <tr><td>Area load (per square metre), point loads</td><td>not published</td><td>the WBM requires area, cumulative and compartment checks (<a href="#s1">1</a>) but the excerpts have no figures</td><td>not checked</td></tr>

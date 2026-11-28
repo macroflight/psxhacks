@@ -57,7 +57,7 @@ class TestTripFile(unittest.TestCase):
 
     def test_new_trip_and_round_trip(self):
         """Make a new Trip, save it and read it back."""
-        data = trip_mod.new_trip("ESSA-EHAM-KJFK", "CONAIR", "test")
+        data = trip_mod.new_trip("ESSA-EHAM-KJFK", "BAN", "test")
         self.assertEqual([f["plan"]["stops"] for f in data["flights"]],
                          [["ESSA", "EHAM", "KJFK"], ["EHAM", "KJFK", model.REMAIN]])
         with tempfile.TemporaryDirectory() as d:
@@ -68,6 +68,19 @@ class TestTripFile(unittest.TestCase):
             self.assertEqual(again.data, t.data)
             # (no temp file left)
             self.assertEqual([n for n in os.listdir(d) if n.startswith(".trip-")], [])
+
+    def test_airline_and_callsign(self):
+        """The airline is the Trip's; a leg's callsign is its own, else airline + flight number."""
+        with self.assertRaises(trip_mod.TripError):
+            trip_mod.new_trip("ESSA-EHAM", "Martinair")
+        data = trip_mod.new_trip("ESSA-EHAM-KJFK", "mph")
+        self.assertEqual(data["trip"]["airline"], "MPH")
+        f1, f2 = data["flights"]
+        self.assertEqual(trip_mod.callsign_of(data, f1), "")
+        f1["plan"]["flight"] = "126"
+        self.assertEqual(trip_mod.callsign_of(data, f1), "MPH126")
+        f2["callsign"] = "MPH9A"
+        self.assertEqual(trip_mod.callsign_of(data, f2), "MPH9A")
 
     def test_bad_route_and_aircraft(self):
         """Refuse bad routes and aircraft weights; take good ones into every plan."""

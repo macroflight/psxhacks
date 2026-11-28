@@ -2,32 +2,7 @@
    chosen palette (alternating #110c00/#ffffff sections, Lato font) rather
    than that site's generic page-builder utility colors. */
 
-/* Self-hosted (not Google Fonts' CDN, which would expose every visitor's IP
-   to Google on every page load before any cookie consent) -- vendored from
-   fonts.gstatic.com's Lato v25, latin subset only (no accented Eastern
-   European/Vietnamese glyphs needed for this site's content). See
-   psccfc/web/static/vendor/fonts/. */
-@font-face {
-  font-family: 'Lato';
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url('../vendor/fonts/lato-400.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Lato';
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url('../vendor/fonts/lato-700.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Lato';
-  font-style: normal;
-  font-weight: 900;
-  font-display: swap;
-  src: url('../vendor/fonts/lato-900.woff2') format('woff2');
-}
+/* frankencargo: Flight Centre's theme without its self-hosted Lato font files (system fonts instead). */
 
 :root {
   --pscc-dark: #110c00;

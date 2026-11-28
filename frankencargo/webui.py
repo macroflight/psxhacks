@@ -54,6 +54,14 @@ def _jinja():
     return env
 
 
+def _report(ac, plan, res, st):
+    """Return the engine's loading report in frankencargo's words (it says Flight Centre)."""
+    rep = loading.report(ac, plan, res, st)
+    rep["deviations"] = [d.replace("FLIGHT CENTRE", "FRANKENCARGO") if isinstance(d, str)
+                         else d for d in rep["deviations"]]
+    return rep
+
+
 def keep_aboard(old, new):
     """Keep cargo from an earlier leg (through, aboard or to be reloaded) as it is.
 
@@ -208,8 +216,8 @@ class WebUI:  # pylint: disable=too-many-public-methods
         why = self.loader.usable()
         ro = self.app.readonly()
         stops = model.plan_stops(f["plan"])
-        title = f"Leg {leg:d}: {' - '.join(stops[:2])}" + (
-            f" ({f['plan']['flight']})" if f["plan"].get("flight") else "")
+        callsign = trip_mod.callsign_of(self.trip.data, f)
+        title = f"Leg {leg:d}: {' - '.join(stops[:2])}" + (f" ({callsign})" if callsign else "")
         simulated = getattr(link, "simulated", False)
         return {"live": self.loader.live_view(leg),
                 "arrival": self.loader.arrival(leg) if f["status"] == "done" else None,
@@ -234,7 +242,8 @@ class WebUI:  # pylint: disable=too-many-public-methods
                 "aircraft": self.trip.data["aircraft"], "aircraft_locked": self.trip.busy(),
                 "flight": {"id": leg, "title": title, "trip_id": "-".join(self.trip.route),
                            "leg": leg,
-                           "airline": f.get("airline", ""), "callsign": f.get("callsign") or "",
+                           "airline": self.trip.data["trip"].get("airline") or "",
+                           "callsign": f.get("callsign") or "",
                            "callsign_set": bool(f.get("callsign")),
                            "completed_at": f.get("completed_at"),
                            "sim_id": 1 if simulated else 2},
@@ -351,12 +360,13 @@ class WebUI:  # pylint: disable=too-many-public-methods
                             "status": f["status"],
                             "completed_at": f.get("completed_at"),
                             "flight": f["plan"].get("flight"),
+                            "callsign": trip_mod.callsign_of(self.trip.data, f),
                             "loads": len(f["plan"]["loads"]),
                             "through": sum(1 for ld in f["plan"]["loads"]
                                            if ld.get("through") or ld.get("aboard")),
                             "payload_kg": (res.get("final") or {}).get("payload_kg"),
                             "ok": res.get("ok")})
-        return self.render("trip.html", {"trip": self.trip.data["trip"],
+        return self.render("trip.html", {"airlines": model.AIRLINES, "trip": self.trip.data["trip"],
                                          "aircraft": self.trip.data["aircraft"],
                                          "flights": flights, "busy": self.trip.busy(),
                                          "seq": self.trip.seq,
@@ -420,9 +430,10 @@ class WebUI:  # pylint: disable=too-many-public-methods
             if not isinstance(plan_in, dict):
                 raise trip_mod.TripError("plan: not an object")
             plan_in = dict(plan_in)
-            for k in ("airline", "callsign"):
-                if k in plan_in:
-                    f[k] = str(plan_in.pop(k) or "").strip().upper()[:10]
+            plan_in.pop("airline", None)            # (the Trip's, chosen when it was made)
+            if "callsign" in plan_in:
+                f["callsign"] = "".join(ch for ch in str(plan_in.pop("callsign") or "").upper()
+                                        if ch.isalnum())[:10]
             if keep:
                 plan_in = keep_aboard(f["plan"], plan_in)
             plan = self.trip.clean(plan_in, leg)
@@ -766,7 +777,7 @@ class WebUI:  # pylint: disable=too-many-public-methods
         st = row.get("loading")
         unit = aircraft.unit_of(plan, self.app.link.state)
         stops = model.plan_stops(plan)
-        return {"report": loading.report(ac, plan, res, st) if st else None,
+        return {"report": _report(ac, plan, res, st) if st else None,
                 "done_at": time.strftime("%Y-%m-%d %H:%MZ", time.gmtime(st["done_wall"]))
                 if st and st.get("done_wall") else None,
                 "loading_st": st, "climate": res.get("climate") or climate.requirements(plan, res),
@@ -795,7 +806,7 @@ class WebUI:  # pylint: disable=too-many-public-methods
                "tail": self._tail()}
         if not st:
             return ctx
-        rep = loading.report(ac, plan, res, st)
+        rep = _report(ac, plan, res, st)
         items = loading._items(res, plan)  # pylint: disable=protected-access
         by = {ld["id"]: ld for ld in plan["loads"]}
         cargo = loading._cargo(st, items)  # pylint: disable=protected-access

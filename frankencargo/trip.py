@@ -105,11 +105,31 @@ def new_flight(route, leg, fuel_kg=0):
             "airline": "", "callsign": ""}
 
 
+def clean_airline(airline):
+    """Return the Trip's airline: one of model.AIRLINES' ICAO codes, or "" for none."""
+    code = str(airline or "").strip().upper()
+    if code and code not in model.AIRLINES:
+        raise TripError("airline: one of " + ", ".join(sorted(model.AIRLINES)))
+    return code
+
+
+def callsign_of(data, f):
+    """Return a leg's callsign: its own, else the Trip's airline code plus the flight number."""
+    if f.get("callsign"):
+        return f["callsign"]
+    flight = f["plan"].get("flight") or ""
+    return (data["trip"].get("airline") or "") + flight if flight else ""
+
+
 def new_trip(route, airline="", description="", ac=None):
-    """Return a new Trip over the route (two or more airports), a draft flight per leg."""
+    """Return a new Trip over the route (two or more airports), a draft flight per leg.
+
+    The airline (an ICAO code of model.AIRLINES) is the Trip's, for every leg.
+    """
     route = clean_route(route)
+    airline = clean_airline(airline)
     data = {"format": FORMAT, "seq": 0, "saved_at": None,
-            "trip": {"id": str(uuid.uuid4()), "airline": str(airline or "")[:40],
+            "trip": {"id": str(uuid.uuid4()), "airline": airline,
                      "description": str(description or "")[:120], "route": route,
                      "created": _now_iso(), "completed_at": None},
             "aircraft": clean_aircraft(ac or {}, default_aircraft()),

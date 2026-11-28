@@ -23,10 +23,10 @@ Everything below is in step with **psccfc 0a7ce79** (2026-11-28).
 1. `git -C ~/psccfc log --oneline 0a7ce79..HEAD -- psccfc/cargo psccfc/data/b744f.json
    psccfc/web/cargo_loader.py psccfc/web/routes_cargo.py psccfc/web/static/js/cargo.js
    psccfc/web/static/css/cargo.css psccfc/web/templates/cargo*.html tests/test_cargo_*.py`
-2. Engine and data: the diff with the paths and `from psccfc.cargo import` rewritten
+1. Engine and data: the diff with the paths and `from psccfc.cargo import` rewritten
    applies as it is (`git apply`); new engine tests are added by hand.
-3. Page script, styles and templates: apply the diff; where it doesn't apply,
+1. Page script, styles and templates: apply the diff; where it doesn't apply,
    carry the change over by hand around frankencargo's adaptations.
-4. Loader and routes: carry the behaviour over into `loader.py` and `webui.py`
+1. Loader and routes: carry the behaviour over into `loader.py` and `webui.py`
    (Flight Centre's database, users, Airframes and many sims have no counterpart).
-5. `make`, then move the baseline above to the new commit.
+1. `make`, then move the baseline above to the new commit.

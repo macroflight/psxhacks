@@ -17,7 +17,7 @@
   <main class="tr-main">
     <div><a href="{{ path_prefix }}/manual" target="_blank">Help</a> · <span class="cg-hint">{{ role_text }}</span></div>
     <h1>📦 Trip {{ trip.route|join(" - ") }}</h1>
-    <p>{% if trip.airline %}{{ trip.airline }} · {% endif %}{{ trip.description }}
+    <p>{% if trip.airline %}{{ airlines.get(trip.airline, trip.airline) }} ({{ trip.airline }}) · {% endif %}{{ trip.description }}
       {% if trip.completed_at %}<b>Completed {{ trip.completed_at }}Z.</b>{% endif %}</p>
     <div class="tr-box">
       <h2>Aircraft</h2>
@@ -28,10 +28,10 @@
     <div class="tr-box">
       <h2>Legs</h2>
       <table class="tr-legs">
-        <thead><tr><th>Leg</th><th>Route</th><th>Flight</th><th>Status</th><th>ULDs</th><th>From earlier legs</th><th>Payload</th><th></th></tr></thead>
+        <thead><tr><th>Leg</th><th>Route</th><th>Callsign</th><th>Status</th><th>ULDs</th><th>From earlier legs</th><th>Payload</th><th></th></tr></thead>
         <tbody>
         {% for f in flights %}
-          <tr><td>{{ f.leg }}{% if f.leg == current %} ◀{% endif %}</td><td>{{ f.dep }} - {{ f.arr }}</td><td>{{ f.flight or "" }}</td>
+          <tr><td>{{ f.leg }}{% if f.leg == current %} ◀{% endif %}</td><td>{{ f.dep }} - {{ f.arr }}</td><td>{{ f.callsign or "" }}</td>
             <td>{{ "completed" if f.completed_at else f.status }}{% if f.status == "draft" and f.ok is sameas false %} (doesn't check out yet){% endif %}</td>
             <td>{{ f.loads }}</td><td>{{ f.through or "" }}</td>
             <td>{% if f.payload_kg %}{{ "{:,}".format(f.payload_kg) }} kg{% endif %}</td>
@@ -58,11 +58,14 @@
       <h2>New Trip</h2>
       <form method="post" action="{{ path_prefix }}/trip/new">
         <label>Route <input name="route" placeholder="ESSA-EHAM-KJFK" required maxlength="80"></label>
-        <label>Airline <input name="airline" maxlength="40"></label>
+        <label>Airline <select name="airline"><option value="">--</option>
+          {% for code, name in airlines.items() %}<option value="{{ code }}">{{ name }} ({{ code }})</option>{% endfor %}
+        </select></label>
         <label>Description <input name="description" maxlength="120"></label>
         <button {% if busy %}disabled title="A leg is loading or has cargo aboard"{% endif %}>New Trip</button>
       </form>
-      <p class="tr-note">Two or more airports: a leg each between them. The aircraft stays as it is. Save this Trip first if you want to keep it.</p>
+      <p class="tr-note">Two or more airports: a leg each between them. The airline is the Trip's, for every leg (each leg has
+        its own flight number and callsign). The aircraft stays as it is. Save this Trip first if you want to keep it.</p>
     </div>
     {% endif %}
   </main>

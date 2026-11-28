@@ -2,7 +2,7 @@
 <html>
 <head>
   <meta charset="utf-8">
-  <title>Unloading report {{ plan.flight or sim_name }} — PSCC Flight Centre</title>
+  <title>Unloading report {{ plan.flight or sim_name }} — frankencargo</title>
   <style>
     body { font-family: system-ui, sans-serif; color: #14202c; margin: 18px auto; max-width: 900px; font-size: 13px; }
     .bar { background: #14283d; color: #fff; padding: 10px 16px; display: flex; justify-content: space-between; }
@@ -40,6 +40,6 @@
     {% if u.held_once %}<p><b>Customs holds:</b> {{ u.held_once.keys()|join(", ") }}</p>{% endif %}
     {% for k, v in dg.items() %}<p><b>{{ k }}</b> -- {{ v|length }} PCS off: {{ v|join(" ") }} (NOTOC items accounted for)</p>{% endfor %}
   </div>
-  <p class="foot">PSCC Flight Centre · {{ sim_name }} · plan {{ row.id }} · FLIGHT SIMULATION ONLY</p>
+  <p class="foot">frankencargo · {{ sim_name }} · plan {{ row.id }} · FLIGHT SIMULATION ONLY</p>
 </body>
 </html>

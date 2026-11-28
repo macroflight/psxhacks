@@ -41,7 +41,9 @@ optional: a sim that doesn't run frankencargo doesn't need it).
 ## The Trip
 
 A Trip is a route of two or more airports, a leg between each, flown by
-one aircraft. The **Trip page** (`/trip`) lists the legs with their status
+one aircraft for one airline (chosen when the Trip is made). Each leg has
+its own flight number and callsign (by default the airline's code plus the
+flight number, e.g. MPH126). The **Trip page** (`/trip`) lists the legs with their status
 and payload, saves the whole Trip to a file, loads one from a file, and
 starts a new Trip. Only one Trip is loaded at a time; starting a new one or
 loading one from a file replaces it (save it first to keep it). Neither is
@@ -59,8 +61,9 @@ Each **leg's page** (`/leg/1`, `/leg/2` ...) is Flight Centre's Cargo page:
 the floor plan with the CG, the flight data (flight number, callsign,
 supernumeraries, fuel remaining and planned), the loads with presets and
 CONAIR specials, the load order and CG chart, the loading panel, the LIR,
-the loadsheet and the unloading report. The manual (`/manual`, Flight
-Centre's for now) and the technical data page (`/technical`) describe them.
+the loadsheet and the unloading report. frankencargo's own manual
+(`/manual`, the page's Help link) and the technical data page (`/technical`)
+describe them.
 
 **Cargo for a later airport** (a ULD whose "off at" is a later stop of the
 Trip) goes into the next leg's plan by itself while planning: aboard, where
