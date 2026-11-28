@@ -5,6 +5,7 @@ aircraft, and the web API.
 """
 import json
 import os
+import random
 import tempfile
 import time
 import unittest
@@ -267,6 +268,27 @@ class TestAbort(unittest.TestCase):
         data = trip_mod.from_file_data(json.loads(json.dumps(data)))
         self.assertEqual((data["flights"][0]["status"], data["flights"][0]["loading"]),
                          ("finished", None))
+
+
+class TestUnloadingQuestions(unittest.TestCase):
+    """The ground crew's questions during an unloading (the leg is "done" then)."""
+
+    def test_question_during_unloading_can_be_answered(self):
+        """A "leave" (not allowed on a done leg otherwise) reaches the engine while unloading."""
+        t = trip_mod.Trip(trip_mod.new_trip("ESSA-EHAM"))
+        ld = loader_mod.Loader(t, links.VirtualLink())
+        f = planned(t, 1, [pmc(1)])
+        f["status"] = "done"
+        st = {"phase": "loading", "unload": True, "decision": {"kind": "stuck", "id": "P01",
+                                                               "options": ["wait", "leave"]}}
+        ld.live = {"leg": 1, "parent": {"phase": "done"}, "st": st, "rng": random.Random(1)}
+        with mock.patch.object(loading, "decide", return_value=[]) as decide, \
+                mock.patch.object(ld, "_handle"):
+            ld.act(1, "leave", "TEST")
+        self.assertEqual(decide.call_args[0][4], "leave")
+        ld.live = None                                       # (no unloading: refused as before)
+        with self.assertRaises(loader_mod.LoaderError):
+            ld.act(1, "leave", "TEST")
 
 
 class TestHandOver(unittest.TestCase):

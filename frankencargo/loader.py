@@ -353,9 +353,12 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
                 return self.start_unloading(leg, by)
             if action not in ACTIONS:
                 raise LoaderError("unknown action")
-            if f["status"] not in (("loading", "done") if action in DONE_OK else ("loading",)):
-                raise LoaderError("No loading is running.")
             live = self.live if self.live is not None and self.live["leg"] == leg else None
+            # (an unloading runs on a "done" leg: its questions must be answerable too)
+            unloading = bool(live and live.get("parent"))
+            if f["status"] not in (("loading", "done") if action in DONE_OK or unloading
+                                   else ("loading",)):
+                raise LoaderError("No loading is running.")
             if action == "unload_abort":
                 if live is None or not live.get("parent"):
                     raise LoaderError("No unloading is running.")
