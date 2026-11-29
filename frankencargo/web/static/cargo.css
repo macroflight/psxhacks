@@ -283,3 +283,13 @@ table.cg-loads, table.cg-order { width: 100%; border-collapse: collapse; font-si
 @media (max-width: 1000px) { .cg-loadcard, .cg-side { grid-column: auto; } }
 .cg-h2note { font-size: 11px; font-weight: 400; text-transform: none; letter-spacing: 0; color: #6b7c8f; margin-left: 6px; }
 .cg-resnote { margin: -4px 0 8px; font-size: 12px; }
+/* (Mats 2026-11-29) one top bar: the status pill carries what's going on; the buttons wrap when it's narrow */
+.cg-top { flex-wrap: wrap; gap: 10px 16px; }
+.cg-top h1 { flex: 0 1 auto; font-size: 18px; }
+.cg-top .cg-pill { flex: 1 1 320px; font-weight: 400; color: #fff; }
+.cg-top .cg-pill b { font-weight: 700; margin-right: 6px; }
+.cg-top .cg-why { background: none; border: 0; padding: 0; color: #fff; }
+.cg-top .cg-why.bad { color: #fff; font-weight: 700; }
+.cg-top .cg-swarn { font-size: 13px; }
+.cg-top .cg-hdrtools { flex-wrap: wrap; }
+.cg-top button.cg-quiet { background: transparent !important; color: #ffd7d3 !important; border-color: #e0a29c !important; }

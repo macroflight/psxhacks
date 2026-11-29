@@ -681,7 +681,7 @@
     Object.keys(r.unplaced || {}).forEach(function (id) { box.appendChild(h("div", {"class": "cg-problem"}, id + ": " + r.unplaced[id])); });
     var st = $("cg-status");
     st.className = "cg-pill " + (S.status === "draft" ? (r.ok ? "ok" : "bad") : "done");
-    st.textContent = S.status === "draft" ? (r.ok ? "PLAN OK" : (draft.loads.length ? "NOT LOADABLE YET" : "NO LOADS")) :
+    $("cg-statusword").textContent = S.status === "draft" ? (r.ok ? "PLAN OK" : (draft.loads.length ? "NOT LOADABLE YET" : "NO LOADS")) :
       S.status.toUpperCase();
     $("b-finish").hidden = S.status !== "draft";
     $("b-finish").disabled = !editable() || !r.ok;
@@ -732,7 +732,7 @@
         " first (about " + Math.max(1, Math.round((sup.left_s || 0) / 60)) + " min more); unloading then goes on.";
     var paused = S.live && S.live.paused_why && S.live.phase !== "done" && !S.sim.why;
     if (paused)                         // (psxhacks, Mats: the full page said only "Loading in progress")
-      why.textContent = (ul ? "Unloading" : "Loading") + " PAUSED: " + S.live.paused_why +
+      why.textContent = S.live.paused_why +         // (the status word already says LOADING · PAUSED)
         (/NO POWER/.test(S.live.paused_why) ? (S.virtual ? " -- plug in ground power or start the APU (Simulated aircraft, below)."
                                                          : " -- ground power or the APU on in PSX.") : ".");
     if (S.live && S.live.hold && S.live.phase !== "done" && !S.sim.why)
@@ -740,7 +740,7 @@
         ": the ground crew finishes what's under way, then waits. Press Resume to carry on.";
     why.className = "cg-why" + (S.sim.why || paused ? " bad" : "");
     if (S.status === "loading" || S.status === "done") {
-      $("cg-status").textContent = S.status.toUpperCase() + (paused ? " · PAUSED" : "");
+      $("cg-statusword").textContent = S.status.toUpperCase() + (paused ? " · PAUSED" : "");
       $("cg-status").className = "cg-pill " + (paused ? "bad" : "done");
     }
     // (Mats) the warnings in brief in the status bar: problems, warnings, cautions (the Result lists them)

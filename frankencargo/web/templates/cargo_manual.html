@@ -21,6 +21,7 @@
   <div class="pscc-page cm">
     <p><a href="{{ path_prefix }}/trip">&larr; Trip</a> · <a href="{{ path_prefix }}/technical">Technical data</a></p>
     <h1>📦 frankencargo manual</h1>
+    {% if role_text %}<p class="cm-version">This is {{ role_text }}.</p>{% endif %}
     <p class="proto"><b>Under development.</b> Planning, loading, unloading, the simulated aircraft, PSX and the shared
       cockpit work. frankencargo is Flight Centre's Cargo as a psxhacks addon: it talks to PSX itself, so PSX's weights,
       CG, doors and printer follow the loading without frankenpush or Flight Centre. <b>Flight simulation only:</b>
@@ -106,8 +107,9 @@
       <li><b>The Trip</b> (<a href="{{ path_prefix }}/trip">/trip</a>): the route, the aircraft, the legs with their
         status and payload, <b>Save the Trip to a file</b>, <b>Load a Trip from a file</b> and <b>New Trip</b>.</li>
       <li><b>A leg's page</b> (<code>/leg/1</code>, <code>/leg/2</code> ...): its plan, the floor plan, the loading, the
-        changes. The floor plan uses the page's whole width; the thin status bar above it says what's going on, how many
-        problems and warnings there are (hover for them) and has the main buttons. While loading, the CG on the ground and
+        changes. The floor plan uses the page's whole width. The <b>top bar</b> has the leg, what's going on (in the status
+        box), how many problems and warnings there are (hover for them) and the buttons: Finish plan, Clear ground crew
+        to load, LIR, Loadsheet, Pause, Abort, Speed, Download log, Settings, Monitor view and Help. While loading, the CG on the ground and
         the gross weight, ZFW and fuel now are shown above the main deck. Below: the <b>Loading</b> panel on the left; on
         the right <b>Result</b> -- the aircraft as it will be once everything in the plan is loaded (weights, CGs,
         temperatures, what comes off at each stop), not the loading so far -- then <b>Flight data</b> and <b>Aircraft</b>. <b>Click a ULD</b> on the floor plan for its card: where it is now (planned, on the ramp waiting
@@ -286,7 +288,7 @@
 
     <h2 id="loading">Loading</h2>
     <ul>
-      <li><b>Pause loading</b> (in the status bar above the floor plan, also for unloading): the ground crew finishes
+      <li><b>Pause loading</b> (in the top bar, also for unloading): the ground crew finishes
         whatever is already moving or being strapped down and then waits; no new ULD is started, the doors stay open.
         <b>Resume</b> carries on. Everyone looking at the page sees who paused it, and the printer says so.</li>
       <li><b>Clear ground crew to load</b> (in the Loading panel, once the plan is finished) starts it -- the explicit
@@ -549,7 +551,8 @@
       <h3>2026-11-29</h3>
       <ul>
         <li>A tidier leg page: the speed, Pause/Resume, Download log and a new <b>Settings</b> popup (printer,
-          notifications, tie-down teams, the team, cargo problems) are in the top bar; the Loading panel sits beside the
+          notifications, tie-down teams, the team, cargo problems), the plan's status and its buttons (LIR,
+          Loadsheet, Abort ...) are all in one top bar; the Loading panel sits beside the
           Result and Flight data; the floor plan says which aircraft it shows, and the door states are on it only.</li>
         <li>The loadsheet's take-off CG uses the fuel where PSX has it, tank by tank, when the loadsheet is issued with
           the fuel on board. Before, it assumed the usual fill order: with the reserve tanks already full, the TOW CG could
@@ -561,7 +564,7 @@
           door loaded into its way while its door opens: that cargo waits until it's off. Before, the loading could wait
           for ever.</li>
         <li>A paused loading or unloading (no power for the doors, the sim gone, ...) now shows on the whole page, not
-          just in the monitor view: the status bar gives the reason in red with what to do, and the status reads
+          just in the monitor view: the top bar gives the reason in red with what to do, and the status reads
           LOADING · PAUSED.</li>
       </ul>
       <h3>2026-11-28</h3>

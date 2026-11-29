@@ -22,35 +22,30 @@
   <div id="mon-modal" class="mon-modal" hidden><div class="mon-dialog"><h2>The ground crew asks</h2><div id="mon-dialog-body"></div></div></div>
   {% endif %}
   <header class="cg-top">
-    <div><a href="{{ path_prefix }}/trip">&larr; Trip</a> · <span id="cg-role" class="cg-hint">{{ role_text }}</span></div>
-    <h1>📦 <span id="cg-title">{{ sim_name }}</span> <span>{{ "stored 747-400F load plan" if config.mode == "template" else "747-400F load planning" }}</span></h1>
-    {% if config.mode != "template" %}<span class="cg-hdrtools">
+    <a href="{{ path_prefix }}/trip">&larr; Trip</a>
+    <h1 title="{{ role_text }}">📦 <span id="cg-title">{{ sim_name }}</span></h1>
+    <!-- (Mats 2026-11-29) one status item: what's going on (the old status bar's sentence) in the status pill -->
+    <div id="cg-status" class="cg-pill"><b id="cg-statusword"></b> <span id="cg-why" class="cg-why"></span></div>
+    <span id="cg-swarn" class="cg-swarn" hidden></span>
+    <span class="cg-hdrtools">
+      <button id="b-finish">Finish plan</button>
+      <button id="b-go" class="cg-go" hidden>Clear ground crew to load</button>
+      <button id="b-reopen" hidden>Change plan</button>
+      <a id="b-lir" class="cg-btn cg-hdrbtn" target="_blank" hidden>LIR</a>
+      <a id="b-sheet" class="cg-btn cg-hdrbtn" target="_blank" hidden>Loadsheet</a>
+      <a id="b-unrep" class="cg-btn cg-hdrbtn" target="_blank" hidden>Unloading report</a>
+      {% if config.mode != "template" %}<button id="b-hold" hidden>Pause loading</button>
+      <button id="b-abort" class="cg-quiet" hidden>Abort loading</button>
       <label class="cg-hdrspeed" title="Time acceleration of the loading and unloading">Speed <select id="l-speed"></select></label>
-      <button id="b-hold" hidden>Pause loading</button>
       <a id="b-log" class="cg-btn cg-hdrbtn" hidden title="Everything about this loading as one file -- send it with a bug report">Download log</a>
       <button id="b-settings" class="cg-hdrbtn" title="Printer, notifications, ground crew and cargo problems">Settings</button>
-    </span>{% endif %}
-    {% if config.mode != "template" %}<a class="cg-monlink" href="{{ config.page }}/monitor" title="A big floor plan for keeping an eye on loading or unloading, e.g. on an iPad in landscape">Monitor view</a>{% endif %}
-    <a class="cg-help" href="{{ path_prefix }}/manual" target="_blank" title="frankencargo's manual (a new tab)">? Help</a>
-    <div id="cg-status" class="cg-pill"></div>
+      <a class="cg-monlink" href="{{ config.page }}/monitor" title="A big floor plan for keeping an eye on loading or unloading, e.g. on an iPad in landscape">Monitor view</a>{% endif %}
+      <a class="cg-help" href="{{ path_prefix }}/manual" target="_blank" title="frankencargo's manual (a new tab)">? Help</a>
+    </span>
   </header>
   <div id="cg-msg" class="cg-msg" hidden></div>
   <main class="cg-main">
     <section class="cg-card cg-wide cg-plancard">
-      <!-- (Mats) above the floor plan only a thin status bar: brief status, warnings, the important controls -->
-      <div class="cg-sbar" id="cg-sbar">
-        <span id="cg-why" class="cg-why"></span>
-        <span id="cg-swarn" class="cg-swarn" hidden></span>
-        <span class="cg-sbtns">
-          <button id="b-finish">Finish plan</button>
-          <button id="b-go" class="cg-go" hidden>Clear ground crew to load</button>
-          <button id="b-reopen" hidden>Change plan</button>
-          <a id="b-lir" class="cg-btn" target="_blank" hidden>LIR</a>
-          <a id="b-sheet" class="cg-btn" target="_blank" hidden>Loadsheet</a>
-          <a id="b-unrep" class="cg-btn" target="_blank" hidden>Unloading report</a>
-          <button id="b-abort" class="cg-quiet" hidden>Abort loading</button>
-        </span>
-      </div>
       <div class="cg-hint cg-planhint" id="cg-hint">Nose left · RH above LH · click a load, then a position, to put it there</div>
       <div id="cg-plan" class="cg-plan"></div>
       <div id="cg-acnote" class="cg-acnote"></div>

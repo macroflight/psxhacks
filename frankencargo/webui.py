@@ -333,7 +333,7 @@ class WebUI:  # pylint: disable=too-many-public-methods
 
     async def manual(self, _request):
         """Serve the manual page."""
-        return self.render("cargo_manual.html", {})
+        return self.render("cargo_manual.html", {"role_text": self.app.role_text()})
 
     async def technical(self, _request):
         """Every limit and assumption the planner uses, with its source.
