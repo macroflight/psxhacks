@@ -1,6 +1,6 @@
 # frankenpilot changelog
 
-## 0.4.2 (2026-11-28)
+## 0.4.3 (2026-11-29)
 
 - **Fix: with the altimeters in inHg, frankenpilot never followed the
   pilot flying to STD (or back to QNH)** (FTECH1, 2026-11-29). PSX marks
@@ -17,6 +17,9 @@
 - **Fix: the ISFD showed 0.01 inHg more than the PFDs** (29.71 for 29.70;
   FTECH1, 2026-11-29). In inHg its knob moves 0.01 inHg, not 1 hPa, per
   click; frankenpilot now turns it until it shows the PFD's figure.
+
+## 0.4.2 (2026-11-28)
+
 - **Fix: engine anti-ice stayed on long after the cloud in the climb.**
   Anti-ice goes back to AUTO a while after leaving cloud: 2 minutes plus
   half the time in icing conditions, at most 10. Time in cloud at the gate
