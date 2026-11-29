@@ -1,5 +1,13 @@
 # frankenstutter changelog
 
+## Unreleased
+
+- **Clearer help when PresentMon isn't allowed to trace frames.**
+  frankenstutter now shows what PresentMon itself said, and tells you
+  which case it is: not in the Performance Log Users group yet (with the
+  command and your real user name), added but not signed in again since,
+  or already in it.
+
 ## 0.2.0 (2026-11-24)
 
 - **Fixed: false stutters when PresentMon's output came in bursts.** A
