@@ -1192,3 +1192,13 @@ class TestNotIntoTheWayOfOneRollingIn(unittest.TestCase):
                            "deck": "main"}}
         st = {"aboard": {}, "doors": {"side": {"job": {"id": "P03", "dir": "in"}}, "nose": {"job": None}}}
         self.assertEqual(loading._in_the_way(AC, st, items, "PIPE1", "nose"), ["P03"])
+
+
+class TestDropFromQueues(unittest.TestCase):
+    def test_plain_and_job_entries_go(self):
+        # (psxhacks' campaign, seed 478) left behind, P05's "back in" job stayed in the queue: asked for ever
+        st = {"doors": {"side": {"queue": ["P01", {"id": "P05", "dir": "in"}, "P05", {"id": "P02", "dir": "out"}]},
+                        "nose": {"queue": []}}}
+        self.assertTrue(loading._drop_from_queues(st, "P05"))
+        self.assertEqual(st["doors"]["side"]["queue"], ["P01", {"id": "P02", "dir": "out"}])
+        self.assertFalse(loading._drop_from_queues(st, "P05"))

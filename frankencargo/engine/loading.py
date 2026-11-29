@@ -717,8 +717,9 @@ def _start_jobs(ac, plan, result, st, items, by, rng, ev):
         i, direction = (nxt["id"], nxt["dir"]) if isinstance(nxt, dict) else (nxt, "in")
         if staged:
             pass                                # (looked at already, waiting at the door on the loader)
-        elif direction == "in" and isinstance(nxt, dict) and i in st["aboard"]:
-            d["queue"].pop(0)               # (a "back in" for a ULD that's aboard already: nothing to do)
+        elif direction == "in" and isinstance(nxt, dict) and (i in st["aboard"] or i in st["missing"] or
+                                                              i in st["offloaded"]):
+            d["queue"].pop(0)               # (a "back in" for a ULD that's aboard already, or left behind: nothing to do)
             continue
         elif direction == "in" and i in st["late"]:
             continue
@@ -1116,6 +1117,18 @@ def _weigh_in(ac, plan, result, st, by, rng, ev, i):
     return True
 
 
+def _drop_from_queues(st, i):
+    """Takes every queue entry for this ULD away -- plain ones and jobs ({id, dir}: a rehandled one's "back in"),
+    psxhacks' campaign, seed 478: left behind, its "back in" job stayed and the question came back for ever. True if
+    any was there."""
+    found = False
+    for d in st["doors"].values():
+        q = [x for x in d["queue"] if (x["id"] if isinstance(x, dict) else x) != i]
+        found = found or len(q) != len(d["queue"])
+        d["queue"] = q
+    return found
+
+
 def _arrived(st, i):
     return st.get("late_once", {}).get(i, False)
 
@@ -1303,8 +1316,7 @@ def _no_show(ac, plan, result, st, items, by, rng, ev, i):
         ok = _replan(ac, plan, result, st, items, rest)
     trace(st, "no_show", id=i, rest_safe=ok, why=st.get("_why") if not ok else None)
     if ok:
-        for d in st["doors"].values():
-            d["queue"] = [x for x in d["queue"] if x != i]
+        _drop_from_queues(st, i)
         st["missing"].append(i)
         st["lmc"].append({"id": i, "kg": -by[i]["kg"], "why": "NO SHOW"})
         ev.append(("lmc", "%s DID NOT SHOW UP. LOAD PLAN RECHECKED: CG STAYS WITHIN LIMITS WITHOUT IT, LOADING GOES "
@@ -1382,8 +1394,7 @@ def decide(ac, plan, result, st, action, rng, ids=None):
         order = _order_for(ac, plan, result, st, _items(result, plan), _rest(st, i))
         if order is not None:
             _set_queues(st, result, order)
-        for d in st["doors"].values():
-            d["queue"] = [x for x in d["queue"] if x != i]
+        _drop_from_queues(st, i)
         st["missing"].append(i)
         st["lmc"].append({"id": i, "kg": -st["kg"].get(i, by[i]["kg"]), "why": "OVER THE POSITION LIMIT, LEFT BEHIND"})
         st["decision"] = None
@@ -1502,11 +1513,13 @@ def offload(ac, plan, result, st, ids, rng):
     per_door = {}
     for i in dict.fromkeys(ids):
         if i not in items or i in st["offloaded"] or i in st["missing"]:
+            if i not in st["aboard"] and _drop_from_queues(st, i):
+                ev.append(("info", "%s IS NOT GOING BACK IN" % i))     # (seed 478: its "back in" job asked for ever)
             continue
         door = result["doors"][i]
         d = st["doors"][door]
         if i not in st["aboard"]:
-            d["queue"] = [x for x in d["queue"] if x != i]
+            _drop_from_queues(st, i)
             st["missing"].append(i)
             st["lmc"].append({"id": i, "kg": -by[i]["kg"], "why": "OFFLOADED"})
             ev.append(("lmc", "%s WON'T BE LOADED (LMC -%s KG)" % (i, "{:,}".format(by[i]["kg"]))))
