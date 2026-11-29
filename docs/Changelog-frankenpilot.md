@@ -2,6 +2,13 @@
 
 ## 0.4.2 (2026-11-28)
 
+- **Fix: the PFD altimeter in inHg showed 0.01 more than the pilot
+  flying's** (29.68 for 29.67; FTECH1, 2026-11-29). PSX keeps the setting
+  in hPa and moves it a bit less than 0.01 inHg per knob click, so
+  frankenpilot now turns until its PFD shows the same figure as the pilot
+  flying's, not just a value within half a step.
+- **The inHg/hPa switch follows the pilot flying's.** frankenpilot sets
+  its own EFIS baro unit switch to match before setting the baro.
 - **Fix: engine anti-ice stayed on long after the cloud in the climb.**
   Anti-ice goes back to AUTO a while after leaving cloud: 2 minutes plus
   half the time in icing conditions, at most 10. Time in cloud at the gate

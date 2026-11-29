@@ -47,6 +47,8 @@ __MY_CLIENT_ID__ = 'FRANKENPILOT'
 __MY_DISPLAY_NAME__ = 'frankenpilot'
 
 FRDP = "FRANKENROUTER:1"
+INHG_HPA100 = 33.8639     # hPa*100 per 0.01 inHg (what a PFD shows in inHg mode)
+INHG_CLICK = 33           # PSX's baro knob step in inHg mode, hPa*100 (stack B 2026-11-29)
 
 # EICAS message numbers (PSX 10.195 EicasMessages, per category; see docs)
 EICAS_A = {
@@ -704,7 +706,9 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
                      *[f"Metar{n}" for n in range(1, 8)], *[f"Wx{n}" for n in range(1, 8)]):
             self.psx.subscribe(name)
         self.psx.subscribe("version", self.on_connected)
-        for name in ("StbyBaro", "IsfdBaroStd", "CfgStbyInstr", "EcpBaroModeCp", "EcpBaroModeFo",
+        for name in ("EcpBaroModeCp", "EcpBaroModeFo"):
+            self.psx.subscribe(name, self.on_baro_mode)
+        for name in ("StbyBaro", "IsfdBaroStd", "CfgStbyInstr",
                      "Afds", "McpWdoAlt", "McpWdoSpd", "FmcAppRef", "ApproachNg",
                      *[f"{side}cdu{part}" for side in "LR" for part in
                        ("Title", "Line1b", "Line2b", "Line4s", "Line4b")]):
@@ -1700,6 +1704,13 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
         except (IndexError, KeyError, TypeError, ValueError):
             pass
 
+    def on_baro_mode(self, key, _value):
+        """Follow the pilot flying switching their altimeter between inHg and hPa."""
+        if self.seat is None or not self.active or not self.actions['altimeters']:
+            return
+        if key == f"EcpBaroMode{'Cp' if self.sides()[1] == 'L' else 'Fo'}":
+            self.kick_altimeters()
+
     def on_efis(self, key, _value):
         """Follow the pilot flying's PFD QNH/STD on ours; the standby altimeter by the MSA.
 
@@ -1954,8 +1965,13 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
             if pf is None or mine is None:
                 return
             side_name = "captain's" if own == 'L' else "F/O's"
-            unit = 100.0 if self.get_int(f"EcpBaroMode{'Cp' if own == 'L' else 'Fo'}", 1) == 1 \
-                else 33.8639
+            own_mode = f"EcpBaroMode{'Cp' if own == 'L' else 'Fo'}"
+            pf_mode = self.get_int(f"EcpBaroMode{'Cp' if pf_side == 'L' else 'Fo'}")
+            if pf_mode in (0, 1) and self.get_int(own_mode) != pf_mode:
+                await self.write(own_mode, pf_mode,
+                                 f"Altimeters: {side_name} baro {'HPA' if pf_mode == 1 else 'IN'}")
+                await asyncio.sleep(0.5)
+                continue
             if mine[1] != pf[1]:
                 await self.press(f"EcpStd{'Cp' if own == 'L' else 'Fo'}",
                                  f"Altimeters: {side_name} PFD {'STD' if pf[1] else 'QNH'}")
@@ -1965,9 +1981,9 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
                     if now_mine is None or now_mine[1] != mine[1]:
                         break
                 continue
-            if abs(mine[0] - pf[0]) > unit / 2:
-                await self.turn_pfd_baro(own, pf[0],
-                                         f"Altimeters: {side_name} PFD baro {pf[0] / 100:.0f}")
+            if self.baro_shown(own, mine[0]) != self.baro_shown(own, pf[0]):
+                shown = self.baro_text(own, pf[0])
+                await self.turn_pfd_baro(own, pf[0], f"Altimeters: {side_name} PFD baro {shown}")
                 continue
             want = self.stby_want
             if want is not None and not self.standby_matches(want):
@@ -1981,18 +1997,47 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
                 return
         self.logger.warning("Altimeters: still not in sync after 40 steps")
 
+    def baro_inhg(self, own):
+        """Return True if our PFD shows the baro setting in inHg (EcpBaroModeCp/Fo 0)."""
+        return self.get_int(f"EcpBaroMode{'Cp' if own == 'L' else 'Fo'}", 1) == 0
+
+    def baro_shown(self, own, value):
+        """Return what our PFD shows for value (hPa*100): whole hPa, or inHg*100.
+
+        PSX keeps hPa*100 and shows round(value / 33.8639) in inHg mode, so two
+        values less than half a 0.01 inHg apart can still show differently
+        (29.67 on the captain's, 29.68 on ours: FTECH1 2026-11-29).
+        """
+        return round(value / INHG_HPA100) if self.baro_inhg(own) else round(value / 100.0)
+
+    def baro_text(self, own, value):
+        """Return value (hPa*100) as our PFD shows it: '1013' or '29.92'."""
+        if self.baro_inhg(own):
+            return f"{self.baro_shown(own, value) / 100:.2f}"
+        return f"{value / 100:.0f}"
+
     async def turn_pfd_baro(self, own, target, text):
-        """Turn our PFD baro knob to target (hPa*100): 1 hPa or 0.01 inHg per click."""
+        """Turn our PFD baro knob until it shows what target (hPa*100) shows.
+
+        A click is 1 hPa, or in inHg mode 33 hPa*100 (PSX's own step, a bit
+        under 0.01 inHg: stack B 2026-11-29), so every 0.01 inHg can be reached.
+        """
         suffix = 'Cp' if own == 'L' else 'Fo'
-        unit = 100.0 if self.get_int(f"EcpBaroMode{suffix}", 1) == 1 else 33.8639
         async with self.hands:
             await asyncio.sleep(self.hand_delay(f"EcpBaro{suffix}"))
             moved = False
-            for _ in range(5):
+            for _ in range(8):
                 mine = self.efis(own)
-                clicks = round((target - mine[0]) / unit) if mine else 0
-                if clicks == 0 or not self.active:
+                if mine is None or not self.active:
                     break
+                want = self.baro_shown(own, target)
+                if self.baro_shown(own, mine[0]) == want:
+                    break
+                if self.baro_inhg(own):
+                    clicks = round((want * INHG_HPA100 - mine[0]) / INHG_CLICK) or \
+                        (1 if want * INHG_HPA100 > mine[0] else -1)
+                else:
+                    clicks = round((target - mine[0]) / 100.0) or (1 if target > mine[0] else -1)
                 self.psx.send(f"EcpBaro{suffix}", str(max(-6000, min(6000, clicks))))
                 moved = True
                 await asyncio.sleep(0.4)

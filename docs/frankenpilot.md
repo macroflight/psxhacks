@@ -142,7 +142,8 @@ config file (`[actions]`, names in brackets).
 - **Altimeters** (`altimeters`): frankenpilot never decides when to go to
   STD or QNH (ATC does: STD when cleared to a flight level, QNH when cleared
   to an altitude). When the pilot flying sets QNH or STD on their PFD,
-  frankenpilot's PFD follows. The standby altimeter gets every QNH the pilot
+  frankenpilot's PFD follows, including the inHg/hPa unit switch, and
+  shows the same figure (to the 0.01 inHg). The standby altimeter gets every QNH the pilot
   flying sets, but stays on the departure QNH until the aircraft is above
   the departure area's minimum safe altitude (the terrain heights on
   departure charts are relative to it), then goes to STD (the ISFD's STD
