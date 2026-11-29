@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **PresentMon starts even when an old trace session is stuck.** After
+  frankenstutter stopped abruptly, its leftover PresentMon session could
+  block the next start (error 4201), leaving only SimConnect's coarser
+  frames; it now carries on under a new session name.
+- **frankenstutter keeps running when something inside it fails**, and
+  writes the details to `errors.log` in the session folder. PresentMon
+  is tried again every 5 minutes when it isn't allowed to trace.
+
 - **Clearer help when PresentMon isn't allowed to trace frames.**
   frankenstutter now shows what PresentMon itself said, and tells you
   which case it is: not in the Performance Log Users group yet (with the

@@ -46,6 +46,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.request
 from datetime import datetime, timezone
 
@@ -235,6 +236,33 @@ class State:  # pylint: disable=too-many-instance-attributes,too-few-public-meth
         self.status = {}          # for the web page / API
         self.cpu_clock = {}       # the CPU's effective clock (cpu_clock_thread)
         self.stop = threading.Event()
+        self.pm_session = PM_SESSION   # the PresentMon trace session in use (ended on exit)
+        self.out_dir = None            # the session folder (errors.log)
+
+
+def log_error(state: State, where: str) -> None:
+    """Write the exception being handled to errors.log in the session folder, and say so.
+
+    (2026-11-29) frankenstutter died during a flight with nothing left to say why.
+    """
+    text = f"{utc_now().isoformat()} {where}\n{traceback.format_exc()}\n"
+    print(f"  frankenstutter: error in {where} (kept running; details in errors.log)", flush=True)
+    if state.out_dir:
+        try:
+            with open(os.path.join(state.out_dir, "errors.log"), "a", encoding="utf-8") as fh:
+                fh.write(text)
+        except OSError:
+            pass
+
+
+def guarded(state: State, target, *args):
+    """Run a thread's target; an exception is logged (errors.log), not lost with the thread."""
+    def run():
+        try:
+            target(*args)
+        except Exception:  # pylint: disable=broad-exception-caught
+            log_error(state, f"thread {target.__name__}")
+    return run
 
 
 # --------------------------------------------------------------------------- PresentMon
@@ -251,11 +279,14 @@ def find_presentmon(given):
     return found[0] if found else shutil.which("PresentMon.exe")
 
 
-def presentmon_thread(state: State, exe: str, process_names, out_dir: str) -> None:
+def presentmon_thread(state: State, exe: str, process_names, out_dir: str) -> None:  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
     """Run PresentMon for MSFS and feed every frame into state.frames (restarts if it ends)."""
+    tries = 0
     while not state.stop.is_set():
+        with state.lock:
+            session = state.pm_session
         cmd = [exe, "--output_stdout", "--no_console_stats", "--stop_existing_session",
-               "--session_name", PM_SESSION]
+               "--session_name", session]
         for name in process_names:
             cmd += ["--process_name", name]
         with state.lock:
@@ -301,14 +332,29 @@ def presentmon_thread(state: State, exe: str, process_names, out_dir: str) -> No
         proc.kill()
         with state.lock:
             state.pm_status = ("ended: " + " | ".join(other[-3:]))[:300] if other else "ended"
-        if any("access" in o.lower() and "denied" in o.lower() for o in other) or \
+        said = " ".join(other).lower()
+        if cols is None and ("already running" in said or "failed to start trace session" in said):
+            # (2026-11-29, MACRO) a session left behind by a frankenstutter that died couldn't be
+            # stopped (error 4201): carry on under a name of our own instead
+            tries += 1
+            new = f"{PM_SESSION}-{os.getpid()}-{tries}"
+            print(f"  PresentMon: the trace session {session!r} is stuck; trying {new!r}",
+                  flush=True)
+            with state.lock:
+                state.pm_session = new
+            if tries <= 3:
+                state.stop.wait(1.0)
+                continue
+        if tries <= 3 and any("access" in o.lower() and "denied" in o.lower() for o in other) or \
                 any("administrator" in o.lower() or "elevat" in o.lower() for o in other):
             msg = ("not allowed to trace frames (PresentMon says: " + " | ".join(other[-3:])[:300] +
                    "). " + perflog_advice() + " Using SimConnect frames meanwhile.")
             print("  PresentMon " + msg, flush=True)
             with state.lock:
                 state.pm_status = msg
-            return   # no point retrying; the SimConnect fallback carries on
+            state.stop.wait(300.0)   # (the SimConnect fallback carries on; try again now and then)
+            tries = 0
+            continue
         state.stop.wait(5.0)
 
 
@@ -958,32 +1004,29 @@ class Agent:  # pylint: disable=too-many-instance-attributes
 
 
 def start_threads(args, state: State, out_dir: str, pm_exe, info: dict) -> None:
-    """Start every gathering thread (and say what is missing)."""
-    threads = []
+    """Start every gathering thread (and say what is missing); a thread's error is logged."""
+    jobs = []
     if args.replay:
-        threads.append(threading.Thread(target=replay_thread, args=(state, args.replay),
-                                        daemon=True))
+        jobs.append((replay_thread, (state, args.replay)))
     elif pm_exe:
         print(f"  PresentMon: {pm_exe}")
-        threads.append(threading.Thread(target=presentmon_thread, daemon=True,
-                                        args=(state, pm_exe, args.process or MSFS_EXES, out_dir)))
+        jobs.append((presentmon_thread, (state, pm_exe, args.process or MSFS_EXES, out_dir)))
     else:
         print(f"  PresentMon not found (put PresentMon-2.x.x-x64.exe in {CACHE} or use "
               "--presentmon PATH): falling back to SimConnect frame events (coarser)")
     dll = find_dll(args.dll) if os.name == "nt" else None
     if dll:
         print(f"  SimConnect: {dll}")
-        threads.append(threading.Thread(target=simconnect_thread, args=(state, dll), daemon=True))
+        jobs.append((simconnect_thread, (state, dll)))
     else:
         print("  SimConnect.dll not found (or not Windows): no position, altitude or camera")
     if args.web_port:
         print(f"  web page and API: http://localhost:{args.web_port}/ (read-only)")
-        threads.append(threading.Thread(target=web_thread, daemon=True,
-                                        args=(state, args.web_bind, args.web_port, info)))
+        jobs.append((web_thread, (state, args.web_bind, args.web_port, info)))
     for target in (sampler_thread, nvsmi_thread, cpu_clock_thread, marker_thread):
-        threads.append(threading.Thread(target=target, args=(state,), daemon=True))
-    for t in threads:
-        t.start()
+        jobs.append((target, (state,)))
+    for target, targs in jobs:
+        threading.Thread(target=guarded(state, target, *targs), daemon=True).start()
 
 
 def main() -> None:
@@ -995,6 +1038,7 @@ def main() -> None:
     out_dir = os.path.join(args.out, utc_now().strftime("%Y%m%d-%H%M%SZ"))
     os.makedirs(out_dir, exist_ok=True)
     state = State()
+    state.out_dir = out_dir
     pm_exe = None if args.no_presentmon else find_presentmon(args.presentmon)
     info = session_info(args, out_dir, pm_exe)
     print(f"frankenstutter {VERSION}: logging to {out_dir}")
@@ -1006,12 +1050,18 @@ def main() -> None:
           "  no airport list (no internet?): no nearest airport")
     start_threads(args, state, out_dir, pm_exe, info)
     print("Type a note and Enter (or just Enter) when you see a stutter; Ctrl+C stops.\n")
-    next_tick = time.time() + 1.0
+    next_tick, failures = time.time() + 1.0, 0
     try:
         while True:
             time.sleep(max(0.0, next_tick - time.time()))
             next_tick += 1.0
-            agent.tick()
+            try:
+                agent.tick()
+                failures = 0
+            except Exception:  # pylint: disable=broad-exception-caught
+                failures += 1
+                if failures <= 3 or failures % 60 == 0:
+                    log_error(state, f"the once-a-second update ({failures} in a row)")
     except KeyboardInterrupt:
         pass
     finally:
@@ -1021,7 +1071,7 @@ def main() -> None:
                 if proc.poll() is None:
                     proc.kill()
         if pm_exe:   # PresentMon's trace session outlives a killed PresentMon: end it
-            run_text([pm_exe, "--terminate_existing_session", "--session_name", PM_SESSION])
+            run_text([pm_exe, "--terminate_existing_session", "--session_name", state.pm_session])
         agent.close()
         print(f"\nStopped. Logs in {out_dir}\nReport: frankenstutter.py --report \"{out_dir}\"")
 

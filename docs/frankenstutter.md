@@ -46,6 +46,16 @@ yet, in the group but not signed in again since, or in the group already
 (then an older PresentMon session started as administrator may be in the
 way: restart Windows, or run frankenstutter once as administrator).
 
+A PresentMon trace session left behind by a frankenstutter that stopped
+abruptly can't always be stopped (PresentMon's error 4201): frankenstutter
+then carries on under a session name of its own (`frankenstutter-<pid>-<n>`)
+and ends that session when it stops. When PresentMon isn't allowed to trace,
+frankenstutter tries again every 5 minutes.
+
+If something inside frankenstutter fails, it keeps running and writes the
+details to `errors.log` in the session folder (send that file along with a
+bug report).
+
 Without PresentMon (not found or not allowed, or no frames from it for 5
 seconds) frankenstutter uses SimConnect's frame events instead: it still sees the longer stutters, but
 not what reaches the screen and not whether the CPU or the GPU was busy.
