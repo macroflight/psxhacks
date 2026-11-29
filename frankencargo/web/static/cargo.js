@@ -236,7 +236,7 @@
       "the upper and main decks" : "Upper deck ladder DOWN: access between the flight deck and the main deck"));
     svg.appendChild(lg);
     // (below the deck, beside the door labels: on the plan it covered CL's id)
-    svg.appendChild(el("text", {x: fx, y: 205, "text-anchor": "middle", "class": "ladder-label ladder-" + lad},
+    svg.appendChild(el("text", {x: fx, y: 203, "text-anchor": "middle", "class": "ladder-label ladder-" + lad},
                        lad === "up" ? "LADDER UP" : "LADDER"));
     [["FWD", "FWD CARGO DOOR · RH"], ["AFT", "AFT CARGO DOOR · RH"], ["BULK", "BULK · RH"]].forEach(function (d) {
       var deck = L.decks[d[0]], row = deck.rows[deck.door_row],
