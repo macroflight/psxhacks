@@ -1,13 +1,10 @@
-"""frankenpush's cargo loading for Flight Centre's Cargo page (opt-in, --allow-cargo-loading).
+"""Cargo loading on PSX: what frankencargo writes to PSX and reads from it (pure logic).
 
-Flight Centre plans a 747-400F load and simulates the loading pallet by
-pallet. After each step it sends cargo_state (the ZFW, the CG and the cargo
-doors it wants); frankenpush writes them to PSX. In its telemetry
-frankenpush reports what PSX has: weights, CG, fuel per tank, refuelling,
-the cargo doors and whether the cargo handling system has power. Interface:
-~/to-psxhacks.md 2026-11-24 (Flight Centre psccfc f31c9f7/e9d6037) and
-docs/frankenpush.md. This module is the pure logic (unit-tested here:
-python3 -m unittest fp_cargo); frankenpush.py executes the writes.
+Written for frankenpush's cargo loading for Flight Centre's Cargo page; since Flight Centre's Cargo
+was retired (2026-11-29) only frankencargo (frankencargo/psxlink.py) uses it: the ZFW, the CG and
+the cargo doors a loading wants (apply), what PSX has (telemetry: weights, CG, fuel per tank,
+refuelling, the cargo doors, power for the cargo handling system, the arrival switches) and the
+tail tip's pitch-up. Unit-tested here: python3 -m unittest fp_cargo.
 
 PSX facts (measured on the headless test sim 2026-11-24, PSX 10.195):
 - TrueCg (Qi122) is %MAC x 10, the real CG (the autopilot's stabiliser
@@ -56,37 +53,10 @@ POWER_SOURCES = ("ExtPow1", "ExtPow2", "ApuGen1", "ApuGen2")
 TANKS = ("M1", "M2", "M3", "M4", "R2", "R3", "CWT", "STAB", "AUX")
 ZFW_KG_RANGE = (160000.0, 290000.0)   # TrueZfw's range (352739-639340 lb), rounded inwards
 CG_PCT_RANGE = (8.5, 33.0)            # TrueCg's documented range (85-330)
-NOT_ALLOWED = "cargo loading not allowed (frankenpush --allow-cargo-loading)"
-# A frankencargo heard within this time (its addon=FRANKENCARGO messages, at least once a minute)
-# runs the cargo on the network: frankenpush then refuses Flight Centre's cargo commands
-# (Mats 2026-11-28)
-FRANKENCARGO_HEARD_S = 180
-# The crew's cue to look at Flight Centre (its simulation tipped the aircraft onto its tail, ...):
-# PSX's free EICAS warning, red (FreeMsgW, at most 16 characters; PSX lights MASTER WARNING
-# and sounds the warning itself; the user 2026-11-24: "RED! A multimillion dollar incident")
-WARNING_TEXT = "FLIGHTCENTRE"
+NOT_ALLOWED = "cargo loading not allowed here"
 
 
-def warning(msg: dict, allowed: bool, current: Optional[str]) -> tuple:
-    """Return (FreeMsgW value to write or None, log note) for a flightcentre_warning message.
-
-    "active": true shows WARNING_TEXT; false clears it, but only if it's still
-    ours (frankenrouter's ROUTER or a WorldFlight alert stays). Only with the option.
-    """
-    if not allowed:
-        return None, NOT_ALLOWED
-    active = msg.get("active")
-    if not isinstance(active, bool):
-        return None, f"flightcentre_warning: active {active!r} ignored (not true/false)"
-    if active:
-        return (WARNING_TEXT if current != WARNING_TEXT else None), \
-            f"EICAS warning {WARNING_TEXT} ({msg.get('reason') or 'no reason given'})"
-    if current == WARNING_TEXT:
-        return "", f"EICAS warning {WARNING_TEXT} cleared"
-    return None, f"EICAS warning {WARNING_TEXT} not showing: nothing to clear"
-
-
-# The tail tip's pitch-up (flightcentre_warning with reason "tail tip"): written pitch in deg
+# The tail tip's pitch-up: written pitch in deg
 # (PSX shows about 12 deg, where the 747's tail meets the ground), a smooth rise, a hold, then
 # frankenpush stops writing and PSX settles back down by itself (Mats 2026-11-25).
 TIP_PITCH_DEG = 13.8
@@ -94,11 +64,6 @@ TIP_RISE_S = 3.0
 TIP_HOLD_S = 5.0
 TIP_STEP_S = 0.05             # 20 writes a second; fewer let PSX sag between writes
 TIP_MAX_GS_KT = 1.0           # only when parked
-
-
-def is_tail_tip(msg: dict) -> bool:
-    """Return True for a flightcentre_warning that raises a tail tip."""
-    return msg.get("active") is True and "tail tip" in str(msg.get("reason") or "").lower()
 
 
 def tail_tip_pitch(elapsed_s: float) -> Optional[float]:
@@ -369,18 +334,8 @@ class TestCargo(unittest.TestCase):
         writes, _ = apply({"doors": {"nose": "closing"}}, True, st)
         self.assertEqual(writes, [("DoorOpenBits", 256)])
 
-    def test_warning(self):
-        """FLIGHTCENTRE shown and cleared; someone else's free warning left alone."""
-        self.assertEqual(warning({"active": True}, True, "")[0], "FLIGHTCENTRE")
-        self.assertIsNone(warning({"active": True}, True, "FLIGHTCENTRE")[0])
-        self.assertEqual(warning({"active": False}, True, "FLIGHTCENTRE")[0], "")
-
     def test_tail_tip(self):
         """A smooth rise to TIP_PITCH_DEG, a hold, then None; PiBaHeAlTas keeps its other fields."""
-        self.assertTrue(is_tail_tip({"active": True, "reason": "Tail tip"}))
-        self.assertFalse(is_tail_tip({"active": False, "reason": "tail tip"}))
-        self.assertFalse(is_tail_tip({"active": True, "reason": "fire"}))
-        self.assertFalse(is_tail_tip({"active": True}))
         self.assertEqual(tail_tip_pitch(0), 0)
         self.assertAlmostEqual(tail_tip_pitch(TIP_RISE_S / 2), TIP_PITCH_DEG / 2)
         self.assertEqual(tail_tip_pitch(TIP_RISE_S + 1), TIP_PITCH_DEG)
@@ -389,9 +344,6 @@ class TestCargo(unittest.TestCase):
         self.assertEqual(with_pitch(raw, 12), "20944;8;1.222;127461;0;-0.925;-1.236")
         self.assertIsNone(with_pitch("1;2;3", 12))
         self.assertIsNone(with_pitch(None, 12))
-        self.assertIsNone(warning({"active": False}, True, "ROUTER")[0])
-        self.assertIsNone(warning({"active": "yes"}, True, "")[0])
-        self.assertEqual(warning({"active": True}, False, ""), (None, NOT_ALLOWED))
 
     def test_refusals(self):
         """Not allowed, airborne, no power, bad values."""
