@@ -184,6 +184,14 @@ def _path(ac, c, door):
     return _PATHS[key]
 
 
+def _aboard_in_way(ac, c, walls):
+    """How many of these cells (the cargo aboard) stand in the way of a placement through its best door."""
+    if c["deck"] == "BULK":
+        return 0
+    ds = [d for d in c["doors"] if d in ("nose", "side", "FWD", "AFT")]
+    return min((len(_path(ac, c, d) & walls) for d in ds), default=0)
+
+
 def stuck(ac, ci, cells):
     """True if a load at ci has some of these cells (what stays aboard longer) in its way whichever door it uses."""
     ds = [d for d in ci["doors"] if d in ("nose", "side", "FWD", "AFT")]
@@ -354,7 +362,9 @@ def _fit(ac, loads, rank, nose_bias, target_pct=None, late_policy=None, rehandle
         walls = {tuple(x) for ld in loads if ld.get("aboard") and ld["id"] in cands for x in cands[ld["id"]][0]["cells"]}
         for ld in loads:
             if not ld.get("aboard") and ld["id"] in cands and walls:
-                cands[ld["id"]].sort(key=lambda c: c["deck"] != "BULK" and stuck(ac, c, walls))
+                # (and among those, the fewest cargo aboard in the way: less to rehandle)
+                cands[ld["id"]].sort(key=lambda c: (c["deck"] != "BULK" and stuck(ac, c, walls),
+                                                    _aboard_in_way(ac, c, walls)))
     todo = sorted((ld for ld in loads if ld["id"] in cands),
                   key=lambda ld: (not ld.get("pin"), not nose_only(cands[ld["id"]][0]), rank.get(ld["id"], last),
                                   not model.late(ld), -len(cands[ld["id"]][0]["positions"]), len(cands[ld["id"]]),
@@ -413,13 +423,17 @@ def _fit(ac, loads, rank, nose_bias, target_pct=None, late_policy=None, rehandle
         if not multi:
             return False
         r = rank.get(ld["id"], last)
-        if stuck(ac, c, later(v, r)):
+        # (rehandle "loose": cargo aboard may come off for it at its stop too -- psxhacks' campaign, seed 10 leg 2:
+        # room left only behind through cargo, nothing offered; check_plan tries it when the strict way finds nothing)
+        lat = later(v, r) - v["aboard_cells"] if rehandle == "loose" else later(v, r)
+        if stuck(ac, c, lat):
             return True
         mine = set(map(tuple, c["cells"]))
         for j, cj in placed.items():
             rj = rank.get(j, last)
             # (only one whose way out this place touches can become stuck by it)
-            if rj < r and mine & way_of(cj) and stuck(ac, cj, mine | later(v, rj)):
+            if rj < r and mine & way_of(cj) and not (rehandle == "loose" and j in aboard_ids) and \
+                    stuck(ac, cj, mine | later(v, rj)):
                 return True
         return False
 

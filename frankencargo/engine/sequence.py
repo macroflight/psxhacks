@@ -55,6 +55,15 @@ def path(ac, item, door):
     return out - set(cells)
 
 
+def _order_end(seconds):
+    """An order search's end: its own limit, or check_plan's budget if that comes first (psxhacks' campaign, 5b: a
+    preset ran past its budget in the order searches) -- but always a moment to find one."""
+    from frankencargo.engine import fit
+    t = time.monotonic() + seconds
+    d = fit.deadline()
+    return t if d is None else min(t, max(d, time.monotonic() + 0.5))
+
+
 ABOARD_RANK = 99          # (plan_order) cargo already aboard counts as staying longest: it can't move for the loading
 
 
@@ -153,7 +162,7 @@ def find_order(ac, plan, items, before, mode, base=()):
     _, p = _check(ac, base + [(it["kg"], it["arm"]) for it in items], _fuels(ac, plan, mode, True), tiedown)
     if p:
         return None, "FULLY LOADED: " + p                # (no order helps)
-    t_end = time.monotonic() + MAX_SECONDS
+    t_end = _order_end(MAX_SECONDS)
     failed = set()
     nodes = [0]
     deepest = [None, -1]
@@ -404,27 +413,41 @@ def _check_plan(ac, plan):
         # the crew's choice (plan "rehandle_ok"), offered with what comes off and the time it takes
         # (psxhacks' campaign, finding 7) the CG aimed at as the plan was, then elsewhere: the cargo aboard may leave
         # only aft room for the new loads balanced (aimed mid, the offer had the ZFW CG forward of its limit)
-        order_ids = [ld["id"] for ld in plan["loads"]]
-        for t2 in dict.fromkeys((tgt,) + FALLBACK_TARGETS + REHANDLE_TARGETS):
-            if t2 != tgt and fit.out_of_time():
+        def try_with(t2, keep, how=True):
+            loads2 = [ld for ld in plan["loads"] if ld["id"] not in walled or ld["id"] in keep]
+            f2 = fit.fit(ac, loads2, rank, target_pct=t2, late_policy="door" if policy == "door" else "balance",
+                         rehandle=how)
+            r2 = plan_order(ac, plan, f2["placed"], rehandle=True)
+            more = [i for i in walled if i in f2["placed"]]
+            return (f2, r2, more) if more and r2.get("rehandle") and not r2["problems"] else None
+
+        got = None
+        for how, t2 in [(h, t) for h in (True, "loose") for t in dict.fromkeys((tgt,) + FALLBACK_TARGETS + REHANDLE_TARGETS)]:
+            if got and how == "loose":
+                break                   # (the strict way found one: through cargo stays clear of the new loads' stops)
+            if (how, t2) != (True, tgt) and fit.out_of_time():
                 break
-            left = []                   # (walled loads left out again: over the MZFW with all of them, the latest go)
-            while True:
-                loads2 = [ld for ld in plan["loads"] if ld["id"] not in left]
-                f2 = fit.fit(ac, loads2, rank, target_pct=t2, late_policy="door" if policy == "door" else "balance",
-                             rehandle=True)
-                r2 = plan_order(ac, plan, f2["placed"], rehandle=True)
-                more = [i for i in walled if i in f2["placed"]]
-                over = r2["problems"] and all(p.startswith("ZFW ") and " OVER MAX " in p for p in r2["problems"])
-                if not (over and len(more) > 1) or fit.out_of_time():
+            g = try_with(t2, walled, how)
+            # (the most loads, with the least to rehandle -- seed 6: the first that worked took five ULDs off, another
+            # target two)
+            if g and (got is None or (-len(g[2]), len(g[1]["rehandle"])) < (-len(got[2]), len(got[1]["rehandle"]))):
+                got = g
+        if not got and len(walled) > 1:
+            # (over the MZFW or out of balance with all of them -- seeds 130, 10: fewer may do) in list order, each one
+            # that still checks out with those before it
+            keep = []
+            for i in walled:
+                if fit.out_of_time():
                     break
-                left.append(max(more, key=order_ids.index))
-            if more and r2.get("rehandle") and not r2["problems"]:
-                offer = {"loads": more, "aboard": r2["rehandle"], "minutes": REHANDLE_MIN * len(r2["rehandle"])}
-                if plan.get("rehandle_ok"):
-                    f2 = dict(f2, unplaced=dict(f2["unplaced"], **{i: f["unplaced"][i] for i in left}))
-                    f, r = f2, r2
-                break
+                g = try_with(tgt, keep + [i]) or try_with(tgt, keep + [i], "loose")
+                if g:
+                    keep, got = keep + [i], g
+        if got:
+            f2, r2, more = got
+            offer = {"loads": more, "aboard": r2["rehandle"], "minutes": REHANDLE_MIN * len(r2["rehandle"])}
+            if plan.get("rehandle_ok"):
+                left = [i for i in walled if i not in more]
+                f, r = dict(f2, unplaced=dict(f2["unplaced"], **{i: f["unplaced"][i] for i in left})), r2
     r["placed"] = {i: {"positions": c["positions"], "deck": c["deck"], "arm": round(c["arm"], 1), "doors": c["doors"],
                        "per_pos_kg": round(c["per_pos_kg"]), "cells": [list(x) for x in c["cells"]]}
                    for i, c in f["placed"].items()}
@@ -675,7 +698,7 @@ def find_unload_order(ac, plan, items, fuels, tiedown, base=(), jack=False):
     _, p = _check(ac, base + [(it["kg"], it["arm"]) for it in items], fuels, tiedown, jack)
     if p:
         return None, "AS IT STANDS: " + p
-    t_end = time.monotonic() + MAX_SECONDS
+    t_end = _order_end(MAX_SECONDS)
     failed, nodes, order, deepest = set(), [0], [], [None, -1]
 
     def go(gone):
