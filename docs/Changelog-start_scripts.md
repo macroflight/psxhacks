@@ -2,6 +2,10 @@
 
 ## 1.17.0 (2026-11-28)
 
+- **Fix: `restart_frankencargo.ps1` run by hand connected FrankenCargo to
+  the master router's port**, where nothing listens on a slave sim, so it
+  never connected (and said nothing). It now uses the slave router's port,
+  as `startsim_slave.ps1` does.
 - **New: FrankenCargo** (`$StartFrankencargo`, `$FrankencargoOptions`,
   `$FrankencargoRepo`), started on slave sims only, each with its own
   router's port. See the
