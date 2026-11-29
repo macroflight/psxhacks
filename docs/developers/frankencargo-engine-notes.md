@@ -24,8 +24,10 @@ gone from Flight Centre; frankencargo's `loader.py`, `webui.py` and
   15 s budget (`PLAN_BUDGET_S`), so whether an offer appears depends on
   the machine's speed. There, P08's only free place (LR) is refused by
   the multi-stop rule, but the plan says "behind the cargo aboard".
-- **preset_around overruns** its 35 s budget (`PRESET_BUDGET_S`), taking
-  40-50 s (78 s once, seed 30): the budget is checked only between steps.
+- ~~preset_around overruns its 35 s budget~~ -- fixed 2026-11-29: once
+  out of time, only the one search node that looked at the clock gave up
+  (every 256th); now every node does. Seed 30's slowest call: 60-78 s ->
+  35.4 s.
 - **The AKE positions' names** (our 43L/43R): still waiting for a real
   loadmaster's labels.
 - **The fuel fill order** [[M1..M4], [M2, M3], [R2, R3], [CWT]] matches

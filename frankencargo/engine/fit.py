@@ -457,6 +457,8 @@ def _fit(ac, loads, rank, nose_bias, target_pct=None, late_policy=None, rehandle
         for c in ok:
             room.update(tuple(x) for x in c["cells"])
 
+    late = [False]
+
     def go(k):
         nodes[0] += 1
         if len(placed) > len(best["placed"]):
@@ -465,7 +467,10 @@ def _fit(ac, loads, rank, nose_bias, target_pct=None, late_policy=None, rehandle
             return True
         if need[k] > len(room) - len(used & room):
             return False
-        if nodes[0] > (max_nodes or MAX_NODES) or (nodes[0] & 255 == 0 and out_of_time()):
+        if nodes[0] > (max_nodes or MAX_NODES) or late[0] or (nodes[0] & 255 == 0 and out_of_time()):
+            # (psxhacks 2026-11-29) once out of time, every node gives up -- not just the one that looked:
+            # the others went on searching, and preset_around took 40-80 s on its 35 s budget
+            late[0] = True
             return False
         ld = todo[k]
         for c in cands[ld["id"]]:

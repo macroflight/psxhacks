@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A preset on a leg with cargo already aboard keeps to its 35-second
+  planning limit (it could take over a minute).
 - **Questions pop up**: when the ground crew asks something that holds up
   the loading, or the cargo inspection finds something, a popup asks for
   an answer. With no answer in 5 minutes the loadmaster takes the safe
