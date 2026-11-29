@@ -693,6 +693,15 @@ class TestMayFitOnTop(unittest.TestCase):
         self.assertTrue(sequence._may_fit_on_top(ac, plan, {"placed": {}}, by["BIG"]))
 
 
+# (psxhacks, 2026-11-29) campaign plans whose strict fit searches its whole node budget before the rehandle offer: run
+# with a smaller node budget and no time limit, so the result doesn't depend on the machine's speed (at 40,000 nodes
+# they took 10-19 s, past PLAN_BUDGET_S on a busy box) -- the strict search fails either way
+SMALL_SEARCH = mock.patch.multiple(fit, MAX_NODES=1000)
+NO_TIME_LIMIT = mock.patch.multiple(sequence, PLAN_BUDGET_S=1e6)
+
+
+@SMALL_SEARCH
+@NO_TIME_LIMIT
 class TestRehandleOfferAft(unittest.TestCase):
     def test_offer_found_with_the_new_cargo_further_aft(self):
         # (psxhacks' campaign, seed 6 leg 3) P04 aboard in the side doorway (PL): the room left is behind it, and aimed
@@ -728,6 +737,8 @@ class TestPlanBudget(unittest.TestCase):
         self.assertFalse(fit.out_of_time())                     # (no deadline left behind)
 
 
+@SMALL_SEARCH
+@NO_TIME_LIMIT
 class TestRehandleOfferWithinMzfw(unittest.TestCase):
     def test_offer_for_what_fits_within_the_mzfw(self):
         # (psxhacks' campaign, seed 130 leg 4) both walled loads placed by rehandling go over the MZFW, and the doors
@@ -742,6 +753,8 @@ class TestRehandleOfferWithinMzfw(unittest.TestCase):
         self.assertFalse(r["problems"])
 
 
+@SMALL_SEARCH
+@NO_TIME_LIMIT
 class TestRehandleOfferBehindThroughCargo(unittest.TestCase):
     def test_offer_when_the_room_is_behind_through_cargo(self):
         # (psxhacks' campaign, seed 10 leg 2) the room left was behind through cargo for a later stop; only one of the

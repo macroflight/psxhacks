@@ -437,12 +437,34 @@ def _fit(ac, loads, rank, nose_bias, target_pct=None, late_policy=None, rehandle
                 return True
         return False
 
+    # (psxhacks: a plan with room only behind the cargo aboard searched its whole node budget, every bias, before the
+    # rehandle offer -- 7 s of each check) a bound: the cells the loads still to place need at least can't be more
+    # than the free cells any of them could still take (behind the cargo aboard: none, unless rehandling)
+    fixed = {}
+    for ld in todo:
+        if ld.get("aboard") and len(cands[ld["id"]]) == 1:
+            fixed[ld["id"]] = {tuple(x) for x in cands[ld["id"]][0]["cells"]}
+    wall = set().union(*fixed.values()) if (not rehandle and len(fixed) == len(aboard_ids)) else set()
+    room, need = set(), [0] * (len(todo) + 1)
+    for n in range(len(todo) - 1, -1, -1):
+        ld = todo[n]
+        cs = cands[ld["id"]]
+        if any(c["deck"] == "BULK" for c in cs):
+            need[n] = need[n + 1]
+            continue
+        ok = [c for c in cs if ld.get("pin") or ld["id"] in fixed or not wall or not stuck(ac, c, wall)]
+        need[n] = need[n + 1] + min((len(c["cells"]) for c in ok), default=0)
+        for c in ok:
+            room.update(tuple(x) for x in c["cells"])
+
     def go(k):
         nodes[0] += 1
         if len(placed) > len(best["placed"]):
             best["placed"] = dict(placed)
         if k == len(todo):
             return True
+        if need[k] > len(room) - len(used & room):
+            return False
         if nodes[0] > (max_nodes or MAX_NODES) or (nodes[0] & 255 == 0 and out_of_time()):
             return False
         ld = todo[k]
