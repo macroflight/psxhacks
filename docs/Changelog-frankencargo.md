@@ -22,3 +22,12 @@
   stopped), with a warning and a saved copy of the old Trip.
 - The aircraft's empty weight, MZFW and MTOW can be changed on the Trip
   page; planned legs go back to planning.
+- Tested with a few thousand simulated Trips (random loads, hiccups and
+  answers, fuelling, flights, stops with cargo staying aboard). The fixes
+  from it, shared with Flight Centre's Cargo: no loading or unloading that
+  waits for ever (questions during unloading can be answered, taking a
+  ULD off finds an order that works, a jack or tiedown during loading
+  when needed); no two ULDs crossing through different doors; a ULD
+  found heavier than its position allows is asked about; leaving one
+  behind is checked for the arrival too; planning keeps to about 15-35
+  seconds; better rehandling offers on a Trip's later legs.
