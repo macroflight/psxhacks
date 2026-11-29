@@ -17,6 +17,10 @@ sims):
 - ACTION {"id", "kind", "leg", "body", "by"}: a passive's button press, for the active to carry out.
 - RESULT {"id", "ok", "error", "notice"}: the active's answer (the change itself comes with the
   next DELTA).
+- UPLOAD <blob> {"id", "trip", "by", "title"}: from frankenpush, for Flight Centre
+  (Mats 2026-11-29): a Trip for the STANDBY slot. Every frankencargo keeps it; only
+  frankencargo's own page makes it the active Trip. Its <uuid> is frankenpush's own (one per run).
+- UPLOADED {"id", "ok", "error", "name"}: the answer, from the one that runs the cargo.
 
 A <blob> is "j" + JSON, or "z" + base64(zlib(JSON)) when that's at least a quarter smaller.
 
@@ -44,7 +48,7 @@ ELECTION_S = 60.0
 ACTION_TIMEOUT_S = 180.0        # (a planner press -- a preset, Fill -- can search for minutes)
 EVENTS_SENT = 200               # a flight's newest log lines in a STATE
 ROLES = ("unknown", "active", "passive", "standalone")
-KINDS = ("HELLO", "STATE", "DELTA", "ACTION", "RESULT")
+KINDS = ("HELLO", "STATE", "DELTA", "ACTION", "RESULT", "UPLOAD", "UPLOADED")
 CLOCK_KEYS = ("t", "wall", "_ev_times")   # a loading's clock: moved on by every passive itself
 
 
@@ -418,6 +422,8 @@ class Node:  # pylint: disable=too-many-instance-attributes
             return
         if kind == "HELLO":
             self._hello(who, body)
+        elif kind == "UPLOAD" and isinstance(body, dict):
+            self._upload(body)
         elif kind in ("STATE", "DELTA") and self.role in ("passive", "unknown"):
             older = isinstance(body, dict) and (body.get("seq") or 0) < self.app.trip.seq
             if who == self.election.active_peer() and not (self.handed_to == who and older):
@@ -438,6 +444,13 @@ class Node:  # pylint: disable=too-many-instance-attributes
             fut = self.waiting.pop(body.get("id"), None)
             if fut is not None and not fut.done():
                 fut.set_result(body)
+
+    def _upload(self, body):
+        """Keep Flight Centre's Trip in the standby slot; the one running the cargo answers."""
+        ok, error = self.app.standby_received(body)
+        if self.role in ("active", "standalone"):
+            self.send("UPLOADED", encode({"id": body.get("id"), "ok": ok, "error": error,
+                                          "name": self.app.name}))
 
     def _hello(self, who, body):
         if not isinstance(body, dict):

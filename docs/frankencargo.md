@@ -160,6 +160,25 @@ DELTA, ACTION, RESULT; `frankencargo/cluster.py` describes them).
 frankenrouter passes them only to the other routers, to frankencargo and to
 frankenpush.
 
+## A Trip from Flight Centre (the standby slot)
+
+Flight Centre's Cargo page can send a Trip to a sim's frankencargo: it
+lands in the **standby slot**, beside the Trip in use, and the Trip page
+shows it ("Waiting: a Trip from Flight Centre", who sent it and when).
+**Make it the active Trip** replaces the current Trip, as a new Trip does
+(a warning while a leg is loading or has cargo aboard, and a copy of the
+old one in saved/); **Discard it** empties the slot. A newer upload
+replaces the one waiting. Flight Centre can't make it active or control
+the loading: only frankencargo's own page does.
+
+The way there: Flight Centre sends the Trip to frankenpush (its portal
+connection), frankenpush passes it on the PSX network as an
+`addon=FRANKENCARGO` UPLOAD message, every frankencargo keeps it (in
+`<trip file>.standby.json`), and the one that runs the cargo answers
+whether it was taken (an unusable Trip is refused with the reason).
+The protocol is in
+[developers/frankencargo-flightcentre.md](developers/frankencargo-flightcentre.md).
+
 ## frankenpush and Flight Centre's Cargo
 
 While frankenpush (with `--allow-cargo-loading`) hears a frankencargo on

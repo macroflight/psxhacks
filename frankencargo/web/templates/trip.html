@@ -18,6 +18,7 @@
     .tr-leg { cursor: pointer; }
     .tr-leg:hover, .tr-leg:focus { background: #eef3fb; outline: none; }
     .tr-leg a { color: inherit; text-decoration: none; }
+    .tr-standby { border-left: 4px solid #2e7d32; }
   </style>
 </head>
 <body class="cg-body">
@@ -27,6 +28,24 @@
     <h1>📦 Trip {{ trip.route|join(" - ") }}</h1>
     <p>{% if trip.airline %}{% if airline_name %}{{ airline_name }} {% endif %}({{ trip.airline }}) · {% endif %}{{ trip.description }}
       {% if trip.completed_at %}<b>Completed {{ trip.completed_at }}Z.</b>{% endif %}</p>
+    {% if standby %}
+    <div class="tr-box tr-standby">
+      <h2>Waiting: a Trip from Flight Centre</h2>
+      <p><b>{{ standby.route|join(" - ") }}</b> ({{ standby.legs }} leg{{ "s" if standby.legs != 1 }}){% if standby.airline %} · {{ standby.airline }}{% endif %}{% if standby.tail %} · {{ standby.tail }}{% endif %}{% if standby.description %} · {{ standby.description }}{% endif %}
+        -- sent by {{ standby.by }}, {{ standby.received_at }}{% if standby.title %} ({{ standby.title }}){% endif %}.</p>
+      {% if not readonly %}
+      <form method="post" action="{{ path_prefix }}/trip/standby/activate" style="display:inline">
+        {% if busy_text %}<label class="tr-force"><input type="checkbox" name="force" value="1" required> Replace the Trip
+          anyway (its loading stops)</label>{% endif %}
+        <button>Make it the active Trip</button>
+      </form>
+      <form method="post" action="{{ path_prefix }}/trip/standby/discard" style="display:inline"
+            onsubmit="return confirm('Discard the Trip waiting from Flight Centre?')"><button class="cg-quiet">Discard it</button></form>
+      {% endif %}
+      <p class="tr-note">Flight Centre can only put a Trip here; it becomes the active Trip only when you say so. The
+        current Trip is kept in saved/ first, as with a new Trip.</p>
+    </div>
+    {% endif %}
     <div class="tr-box">
       <h2>Aircraft</h2>
       {% if readonly %}

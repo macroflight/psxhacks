@@ -6,6 +6,7 @@ posts its changes and the crew's actions (/plan, /preset, /rearrange, /status, /
 legs, a new Trip, saving it to a file and loading one. A passive frankencargo (shared cockpit)
 serves the same pages read-only, or with the actions sent on to the active one (`actions`).
 """
+# pylint: disable=too-many-lines
 import asyncio
 import json
 import logging
@@ -125,7 +126,10 @@ class WebUI:  # pylint: disable=too-many-public-methods
              web.get("/trip/{x}", self.trip_page),
              web.post("/trip/new", self.trip_new), web.get("/trip.json", self.trip_download),
              web.post("/trip/upload", self.trip_upload),
-             web.post("/trip/aircraft", self.trip_aircraft), web.get("/layout.json", self.layout),
+             web.post("/trip/aircraft", self.trip_aircraft),
+             web.post("/trip/standby/activate", self.standby_activate),
+             web.post("/trip/standby/discard", self.standby_discard),
+             web.get("/layout.json", self.layout),
              web.get("/manual", self.manual), web.get("/technical", self.technical),
              web.get("/election", self.election), web.get("/role.json", self.role_json),
              web.get("/favicon.ico", self.favicon), web.static("/static", STATIC)]
@@ -405,7 +409,36 @@ class WebUI:  # pylint: disable=too-many-public-methods
                                          "role_text": self.app.role_text(),
                                          "readonly": self.app.readonly(),
                                          "current": self.trip.current_leg(),
+                                         "standby": self._standby_summary(),
                                          "path": self.trip.path})
+
+    def _standby_summary(self):
+        """Return the standby slot's Trip for the Trip page (route, legs, who, when), or None."""
+        slot = self.app.standby()
+        if not slot:
+            return None
+        t = slot["trip"]
+        return {"route": t["trip"]["route"], "legs": len(t.get("flights") or []),
+                "description": t["trip"].get("description") or "",
+                "airline": t["trip"].get("airline"), "tail": (t.get("aircraft") or {}).get("tail"),
+                "by": slot.get("by") or "Flight Centre",
+                "title": slot.get("title") or "", "received_at": slot.get("received_at") or ""}
+
+    async def standby_activate(self, request):
+        """Make the standby slot's Trip the active Trip (as a new Trip: warnings, a kept copy)."""
+        self.need_writer()
+        form = await request.post()
+        try:
+            kept = await asyncio.to_thread(self.app.standby_activate, form.get("force") == "1")
+        except trip_mod.TripError as e:
+            raise web.HTTPConflict(text=str(e)) from e
+        raise web.HTTPFound("/trip?" + urllib.parse.urlencode({"kept": kept}) if kept else "/trip")
+
+    async def standby_discard(self, _request):
+        """Empty the standby slot."""
+        self.need_writer()
+        await asyncio.to_thread(self.app.standby_discard)
+        raise web.HTTPFound("/trip")
 
     async def trip_new(self, request):
         """Start a new Trip from the posted form."""

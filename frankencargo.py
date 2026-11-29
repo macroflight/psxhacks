@@ -21,7 +21,7 @@ from aiohttp import web
 
 import aiohttp
 
-from frankencargo import cluster, links, trip as trip_mod
+from frankencargo import cluster, links, standby, trip as trip_mod
 from frankencargo.engine import aircraft, virtual  # pylint: disable=no-name-in-module
 from frankencargo.loader import Loader
 from psxhacks_version import get_version
@@ -64,7 +64,7 @@ def setup_logging(debug, log_dir):
     return path
 
 
-class App:  # pylint: disable=too-many-instance-attributes
+class App:  # pylint: disable=too-many-instance-attributes,too-many-public-methods
     """One frankencargo: its Trip, loader, aircraft links and role."""
 
     def __init__(self, args):
@@ -76,6 +76,7 @@ class App:  # pylint: disable=too-many-instance-attributes
         self.trip_lock = self.lock_trip(args.trip)
         self.uuid_path = None
         self.trip = self._open_trip(args.trip)
+        self.slot = standby.Slot(os.path.splitext(os.path.abspath(args.trip))[0] + ".standby.json")
         self.virtual_link = links.VirtualLink(self.trip.data.get("virtual"),
                                               self.trip.data["aircraft"]["tail"])
         self.psx_link = None
@@ -354,6 +355,31 @@ class App:  # pylint: disable=too-many-instance-attributes
         loading waited for the simulated aircraft's ground power while PSX had it.)
         """
         return not (self.psx_link is not None and self.psx_link.state.connected)
+
+    # -- the standby slot: a Trip from Flight Centre, waiting (Mats 2026-11-29) ----------------
+
+    def standby(self):
+        """Return the standby slot's Trip ({id, by, title, received_at, trip}), or None."""
+        return self.slot.get()
+
+    def standby_received(self, body):
+        """Keep an uploaded Trip in the standby slot. Return (ok, error)."""
+        return self.slot.receive(body)
+
+    def standby_discard(self):
+        """Empty the standby slot."""
+        self.slot.discard()
+
+    def standby_activate(self, force=False):
+        """Make the standby Trip the active one, as a new Trip (warnings, a kept copy).
+
+        Return the kept copy's path, or None.
+        """
+        by = (self.slot.get() or {}).get("by") or "?"
+        kept = self.replace_trip(self.slot.trip(), force)
+        self.slot.discard()
+        logging.info("The standby Trip from %s is now the active Trip", by)
+        return kept
 
     def debug_info(self, log_lines=3000):
         """Return what a bug report needs beyond the Trip (Mats 2026-11-29).

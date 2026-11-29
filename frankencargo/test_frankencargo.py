@@ -15,7 +15,7 @@ from unittest import mock
 from aiohttp.test_utils import AioHTTPTestCase
 from aiohttp import web
 
-from frankencargo import links, loader as loader_mod, trip as trip_mod  # pylint: disable=no-name-in-module
+from frankencargo import cluster, links, loader as loader_mod, standby, trip as trip_mod  # pylint: disable=no-name-in-module
 from frankencargo.engine import aircraft, loading, model  # pylint: disable=no-name-in-module
 from frankencargo.webui import WebUI  # pylint: disable=no-name-in-module
 
@@ -345,6 +345,45 @@ class TestQuestionTimeout(unittest.TestCase):
             self.assertIn("NO ANSWER FOR 5 MINUTES", handle.call_args[0][1][0][1])
 
 
+class TestStandby(unittest.TestCase):
+    """The standby slot: a Trip from Flight Centre, kept until frankencargo's page uses it."""
+
+    def test_receive_keep_and_take(self):
+        """A good Trip is kept (who, when), a bad one refused; taking it gives a fresh Trip."""
+        with tempfile.TemporaryDirectory() as d:
+            slot = standby.Slot(os.path.join(d, "trip.standby.json"))
+            self.assertIsNone(slot.get())
+            with self.assertRaises(trip_mod.TripError):
+                slot.trip()
+            ok, err = slot.receive({"id": "u1", "trip": {"nonsense": 1}, "by": "MATS"})
+            self.assertFalse(ok)
+            self.assertIn("not a usable Trip", err)
+            self.assertIsNone(slot.get())
+            data = json.loads(json.dumps(trip_mod.new_trip("KBOS-EGLL-EDDF", "BAN", "Test")))
+            ok, err = slot.receive({"id": "u2", "trip": data, "by": "MATS", "title": "two legs"})
+            self.assertTrue(ok, err)
+            got = slot.get()
+            self.assertEqual((got["id"], got["by"], got["title"]), ("u2", "MATS", "two legs"))
+            self.assertEqual(slot.trip()["trip"]["route"], ["KBOS", "EGLL", "EDDF"])
+            slot.discard()
+            self.assertIsNone(slot.get())
+
+    def test_upload_over_the_network(self):
+        """An UPLOAD from frankenpush is kept, and the one running the cargo answers UPLOADED."""
+        app = mock.Mock()
+        app.standby_received.return_value = (True, None)
+        app.name = "MACRO"
+        node = cluster.Node(app, "00000000-0000-0000-0000-000000000001", standalone=True)
+        sent = []
+        node.send = lambda kind, payload: sent.append((kind, cluster.decode(payload)))
+        body = {"id": "u3", "trip": {"x": 1}, "by": "MATS"}
+        node.received(cluster.message("11111111-2222-3333-4444-555555555555", "UPLOAD",
+                                      cluster.encode(body)))
+        app.standby_received.assert_called_once_with(body)
+        self.assertEqual(sent, [("UPLOADED", {"id": "u3", "ok": True, "error": None,
+                                              "name": "MACRO"})])
+
+
 class TestHandOver(unittest.TestCase):
     """The hand-over after unloading at a stop."""
 
@@ -402,6 +441,29 @@ class FakeApp:  # pylint: disable=too-few-public-methods,too-many-instance-attri
     def new_trip_simulated(self):
         """Return True (the simulated aircraft) unless PSX is connected, as App does."""
         return not self.psx_connected
+
+    slot = None
+    slot_dir = None
+
+    def standby(self):
+        """Return the standby slot's Trip (a slot in a temporary folder, made on first use)."""
+        return self._slot().get()
+
+    def _slot(self):
+        if self.slot is None:
+            self.slot_dir = tempfile.TemporaryDirectory()  # pylint: disable=consider-using-with
+            self.slot = standby.Slot(os.path.join(self.slot_dir.name, "trip.standby.json"))
+        return self.slot
+
+    def standby_discard(self):
+        """Empty the standby slot."""
+        self._slot().discard()
+
+    def standby_activate(self, force=False):
+        """Make the standby Trip the active one, as App does."""
+        kept = self.replace_trip(self._slot().trip(), force)
+        self._slot().discard()
+        return kept
 
     @staticmethod
     def debug_info():
@@ -505,6 +567,21 @@ class TestWeb(AioHTTPTestCase):
         self.assertEqual(self.fake.trip.route, ["EHAM", "KJFK"])
         r = await self.client.get(r.headers["Location"])
         self.assertIn("kept as <code>/kept/old.json</code>", await r.text())
+
+    async def test_standby_trip_on_the_trip_page(self):
+        """A Trip from Flight Centre waits on the Trip page; made active, it replaces the Trip."""
+        data = json.loads(json.dumps(trip_mod.new_trip("KBOS-EGLL", "BAN", "From FC")))
+        ok, _ = self.fake._slot().receive({"id": "u1", "trip": data, "by": "MATS"})  # pylint: disable=protected-access
+        self.assertTrue(ok)
+        page = await (await self.client.get("/trip")).text()
+        self.assertIn("Waiting: a Trip from Flight Centre", page)
+        self.assertIn("KBOS - EGLL", page)
+        r = await self.client.post("/trip/standby/activate", data={}, allow_redirects=False)
+        self.assertEqual(r.status, 302)
+        self.assertEqual(self.fake.trip.route, ["KBOS", "EGLL"])
+        self.assertIsNone(self.fake.standby())
+        page = await (await self.client.get("/trip")).text()
+        self.assertNotIn("Waiting: a Trip from Flight Centre", page)
 
     async def test_new_trip_loads_psx_when_connected(self):
         """A new Trip loads PSX when frankencargo is connected to it, else the simulated one."""
