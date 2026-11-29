@@ -7,8 +7,12 @@
   in hPa and moves it a bit less than 0.01 inHg per knob click, so
   frankenpilot now turns until its PFD shows the same figure as the pilot
   flying's, not just a value within half a step.
-- **The inHg/hPa switch follows the pilot flying's.** frankenpilot sets
-  its own EFIS baro unit switch to match before setting the baro.
+- **The inHg/hPa switch follows the pilot flying's**, on our PFD and on
+  the ISFD (its HP/IN button). frankenpilot sets them to match before
+  setting the baro.
+- **Fix: the ISFD showed 0.01 inHg more than the PFDs** (29.71 for 29.70;
+  FTECH1, 2026-11-29). In inHg its knob moves 0.01 inHg, not 1 hPa, per
+  click; frankenpilot now turns it until it shows the PFD's figure.
 - **Fix: engine anti-ice stayed on long after the cloud in the climb.**
   Anti-ice goes back to AUTO a while after leaving cloud: 2 minutes plus
   half the time in icing conditions, at most 10. Time in cloud at the gate

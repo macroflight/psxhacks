@@ -708,7 +708,7 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
         self.psx.subscribe("version", self.on_connected)
         for name in ("EcpBaroModeCp", "EcpBaroModeFo"):
             self.psx.subscribe(name, self.on_baro_mode)
-        for name in ("StbyBaro", "IsfdBaroStd", "CfgStbyInstr",
+        for name in ("StbyBaro", "IsfdBaroStd", "IsfdFreddie", "CfgStbyInstr",
                      "Afds", "McpWdoAlt", "McpWdoSpd", "FmcAppRef", "ApproachNg",
                      *[f"{side}cdu{part}" for side in "LR" for part in
                        ("Title", "Line1b", "Line2b", "Line4s", "Line4b")]):
@@ -1927,27 +1927,53 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
         if self.alt_task is None or self.alt_task.done():
             self.alt_task = self.spawn(self.sync_altimeters())
 
+    def isfd_inhg(self):
+        """Return True if the standby altimeter is an ISFD showing inHg (its HP/IN button)."""
+        return self.get_int("CfgStbyInstr") == 2 and self.get_int("IsfdFreddie") == 1
+
     def standby_step(self):
         """Return StbyBaro's change per TurnStbyBaro click (hPa*100).
 
-        The ISFD (CfgStbyInstr 2) moves 1 hPa per click; the older standby
-        altimeters 0.04 hPa. Assuming 0.04 on an ISFD made frankenpilot turn
-        16 clicks = 16 hPa each way, 1016.77 <-> 1032.77 for ever (FTECH1
-        2026-11-25).
+        The ISFD (CfgStbyInstr 2) moves 1 hPa per click, or in inHg (IsfdFreddie 1)
+        33, as the PFDs do (stack B 2026-11-29); the older standby altimeters
+        0.04 hPa. Assuming 0.04 on an ISFD made frankenpilot turn 16 clicks =
+        16 hPa each way, 1016.77 <-> 1032.77 for ever (FTECH1 2026-11-25).
         """
-        return 100 if self.get_int("CfgStbyInstr") == 2 else 4
+        if self.get_int("CfgStbyInstr") == 2:
+            return INHG_CLICK if self.isfd_inhg() else 100
+        return 4
+
+    def standby_aim(self, target):
+        """Return the StbyBaro value to turn towards for target (hPa*100).
+
+        On an ISFD: the middle of what target shows (inHg*100 or whole hPa), so the
+        ISFD shows the same figure as the pilot flying's PFD (29.71 for 29.70:
+        FTECH1 2026-11-29).
+        """
+        if self.isfd_inhg():
+            return round(target / INHG_HPA100) * INHG_HPA100
+        if self.get_int("CfgStbyInstr") == 2:
+            return round(target / 100.0) * 100
+        return target
+
+    def standby_shows(self, target, cur):
+        """Return True if the standby altimeter at cur shows target (both hPa*100)."""
+        if self.isfd_inhg():
+            return round(cur / INHG_HPA100) == round(target / INHG_HPA100)
+        if self.get_int("CfgStbyInstr") == 2:
+            return round(cur / 100.0) == round(target / 100.0)
+        return abs(cur - target) <= self.standby_step() / 2
 
     def standby_matches(self, want):
-        """Return True if the standby altimeter shows want ('STD' or hPa*100), to half a click."""
+        """Return True if the standby altimeter shows want ('STD' or hPa*100)."""
         isfd = self.get_int("CfgStbyInstr") == 2
         cur = self.get_int("StbyBaro")
-        near = self.standby_step() / 2
         if want == 'STD':
             return self.get_int("IsfdBaroStd") == 1 if isfd else \
-                cur is not None and abs(cur - 101325) <= near
+                cur is not None and abs(cur - 101325) <= self.standby_step() / 2
         if isfd and self.get_int("IsfdBaroStd") == 1:
             return False
-        return cur is not None and abs(cur - want) <= near
+        return cur is not None and self.standby_shows(want, cur)
 
     async def sync_altimeters(self):
         """Bring our PFD (STD/QNH, baro) to the pilot flying's and the standby to stby_want.
@@ -1965,12 +1991,7 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
             if pf is None or mine is None:
                 return
             side_name = "captain's" if own == 'L' else "F/O's"
-            own_mode = f"EcpBaroMode{'Cp' if own == 'L' else 'Fo'}"
-            pf_mode = self.get_int(f"EcpBaroMode{'Cp' if pf_side == 'L' else 'Fo'}")
-            if pf_mode in (0, 1) and self.get_int(own_mode) != pf_mode:
-                await self.write(own_mode, pf_mode,
-                                 f"Altimeters: {side_name} baro {'HPA' if pf_mode == 1 else 'IN'}")
-                await asyncio.sleep(0.5)
+            if await self.sync_baro_units(own, pf_side, side_name):
                 continue
             if mine[1] != pf[1]:
                 await self.press(f"EcpStd{'Cp' if own == 'L' else 'Fo'}",
@@ -1996,6 +2017,25 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
             if self.efis(pf_side) == pf and self.stby_want == want:
                 return
         self.logger.warning("Altimeters: still not in sync after 40 steps")
+
+    async def sync_baro_units(self, own, pf_side, side_name):
+        """Set our PFD's inHg/hPa switch and the ISFD's HP/IN to the pilot flying's.
+
+        Return True if something was switched (the caller re-reads everything).
+        """
+        pf_mode = self.get_int(f"EcpBaroMode{'Cp' if pf_side == 'L' else 'Fo'}")
+        if pf_mode not in (0, 1):
+            return False
+        unit = 'HPA' if pf_mode == 1 else 'IN'
+        own_mode = f"EcpBaroMode{'Cp' if own == 'L' else 'Fo'}"
+        if self.get_int(own_mode) != pf_mode:
+            await self.write(own_mode, pf_mode, f"Altimeters: {side_name} baro {unit}")
+        elif self.get_int("CfgStbyInstr") == 2 and self.isfd_inhg() != (pf_mode == 0):
+            await self.press("IsfdPushFred", f"Altimeters: standby altimeter {unit}")
+        else:
+            return False
+        await asyncio.sleep(0.5)
+        return True
 
     def baro_inhg(self, own):
         """Return True if our PFD shows the baro setting in inHg (EcpBaroModeCp/Fo 0)."""
@@ -2053,19 +2093,20 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
             for _ in range(300):
                 cur = self.get_int("StbyBaro")
                 step = self.standby_step()
-                if cur is None or not self.active or abs(target - cur) <= step / 2:
+                if cur is None or not self.active or self.standby_shows(target, cur):
                     break
+                aim = self.standby_aim(target)
                 if self.stby_want not in (None, target) and not \
                         (self.stby_want == 'STD' and target == 101325):
                     break       # the pilot flying set something else meanwhile
-                sign = 1 if target > cur else -1
+                sign = 1 if aim > cur else -1
                 flips += last_sign not in (sign, 0)
                 last_sign = sign
                 if flips >= 3:  # overshooting both ways: never fight the knob
                     self.logger.warning("Standby altimeter: overshooting %s (at %s), stopped",
                                         target, cur)
                     break
-                clicks = max(-16, min(16, round((target - cur) / step))) or sign
+                clicks = max(-16, min(16, round((aim - cur) / step))) or sign
                 self.psx.send("TurnStbyBaro", str(clicks))
                 moved = True
                 await asyncio.sleep(0.1)
