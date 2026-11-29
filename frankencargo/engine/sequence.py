@@ -422,16 +422,20 @@ def _check_plan(ac, plan):
             return (f2, r2, more) if more and r2.get("rehandle") and not r2["problems"] else None
 
         got = None
-        for how, t2 in [(h, t) for h in (True, "loose") for t in dict.fromkeys((tgt,) + FALLBACK_TARGETS + REHANDLE_TARGETS)]:
-            if got and how == "loose":
-                break                   # (the strict way found one: through cargo stays clear of the new loads' stops)
+        # the plan's own target first, strict then "loose" (seed 37: the strict tries at every target used up the
+        # budget before the loose one that works), then the other targets the same way
+        for how, t2 in [(h, t) for t in dict.fromkeys((tgt,) + FALLBACK_TARGETS + REHANDLE_TARGETS)
+                        for h in (True, "loose")]:
             if (how, t2) != (True, tgt) and fit.out_of_time():
                 break
             g = try_with(t2, walled, how)
-            # (the most loads, with the least to rehandle -- seed 6: the first that worked took five ULDs off, another
-            # target two)
-            if g and (got is None or (-len(g[2]), len(g[1]["rehandle"])) < (-len(got[2]), len(got[1]["rehandle"]))):
-                got = g
+            # (the most loads; then strict -- through cargo stays clear of the new loads' stops; then the least to
+            # rehandle -- seed 6: the first that worked took five ULDs off, another target two)
+            if g:
+                g = g + (how,)
+                key = lambda x: (-len(x[2]), x[3] == "loose", len(x[1]["rehandle"]))      # noqa: E731
+                if got is None or key(g) < key(got):
+                    got = g
         if not got and len(walled) > 1:
             # (over the MZFW or out of balance with all of them -- seeds 130, 10: fewer may do) in list order, each one
             # that still checks out with those before it
@@ -441,9 +445,9 @@ def _check_plan(ac, plan):
                     break
                 g = try_with(tgt, keep + [i]) or try_with(tgt, keep + [i], "loose")
                 if g:
-                    keep, got = keep + [i], g
+                    keep, got = keep + [i], g + (None,)
         if got:
-            f2, r2, more = got
+            f2, r2, more = got[:3]
             offer = {"loads": more, "aboard": r2["rehandle"], "minutes": REHANDLE_MIN * len(r2["rehandle"])}
             if plan.get("rehandle_ok"):
                 left = [i for i in walled if i not in more]
