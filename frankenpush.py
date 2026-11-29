@@ -26,6 +26,8 @@ Setup:
 
 import argparse
 import asyncio
+import base64
+import binascii
 import collections
 import datetime
 import inspect
@@ -38,11 +40,11 @@ import sys
 import time
 import traceback
 import unicodedata
-from typing import Optional
+import uuid
+import zlib
 
 import aiohttp
 
-import fp_cargo
 import fp_formation
 import psx
 from psxhacks_version import get_version
@@ -348,6 +350,28 @@ def _print_version_mismatch_warning():
     print()
 
 
+# frankencargo (Mats 2026-11-29): heard within this long it's on this network; a Trip sent to its
+# standby slot that nobody answers within this long has failed
+FRANKENCARGO_HEARD_S = 180
+FRANKENCARGO_UPLOAD_TIMEOUT_S = 20
+
+
+def frankencargo_encode(obj):
+    """Return obj as a frankencargo blob: "j" + JSON, or "z" + base64(zlib(JSON)) when smaller."""
+    text = json.dumps(obj, separators=(",", ":"))
+    packed = base64.b64encode(zlib.compress(text.encode("utf-8"), 6)).decode("ascii")
+    return "z" + packed if len(packed) < 0.75 * len(text) else "j" + text
+
+
+def frankencargo_decode(blob):
+    """Decode a frankencargo blob."""
+    if blob.startswith("z"):
+        return json.loads(zlib.decompress(base64.b64decode(blob[1:])).decode("utf-8"))
+    if blob.startswith("j"):
+        return json.loads(blob[1:])
+    raise ValueError("not a frankencargo blob")
+
+
 class Script():  # pylint: disable=too-many-instance-attributes
     """FrankenPush script."""
 
@@ -415,12 +439,11 @@ class Script():  # pylint: disable=too-many-instance-attributes
         # _close_curtain_after_delay().
         self._curtain_open = False
         self._curtain_close_task = None
-        self._tail_tip_task = None      # the tail tip's pitch-up (fp_cargo.tail_tip_pitch)
-        # a frankencargo heard on the network (addon=FRANKENCARGO): Flight Centre's cargo is refused
-        self._frankencargo_at = None    # time.monotonic() it was last heard
-        # present at the last check (for the "accepted again" banner)
-        self._frankencargo_was = None
-        self._frankencargo_warned_at = -1e9
+        # frankencargo on this network (Mats 2026-11-29): the HELLOs heard, for Flight Centre's
+        # Cargo page (which sims can take a Trip), and Trips sent to its standby slot
+        self._frankencargo: dict = {}   # its uuid -> {"name", "role", "version", "at"}
+        self._fc_uploads: dict = {}     # upload_id -> the task that gives up after a while
+        self._my_uuid = str(uuid.uuid4())   # our address in addon=FRANKENCARGO messages
 
         # FRDP broadcast state, received over the single PSX connection -
         # see get_psx_connection_coro() and _handle_addon_message().
@@ -463,17 +486,6 @@ class Script():  # pylint: disable=too-many-instance-attributes
         self._formation = None          # fp_formation.Formation, made in main()
         self._formation_lock = asyncio.Lock()
         self._formation_notify = False  # tell Flight Centre our state on the next connection
-        # Cargo loading (fp_cargo.py, --allow-cargo-loading): PSX state it reports and needs
-        self._true_cg = None            # TrueCg, % MAC x 10
-        self._refueling = None          # Refueling, 0/1
-        self._door_com_bits = None      # DoorComBits: the door preset (OFF 32 = door by door)
-        self._fuelqty = None            # FuelQty, raw
-        self._power_lights: dict = {}   # ExtPow1/2, ApuGen1/2: AVAIL 256, ON 128
-        # Arrival (Flight Centre starts unloading from these; sent with or without the option)
-        self._park_brake_lever = None   # ParkBrkLev, 0/1
-        self._beacon = None             # LtBeacon, -1/0/1 (0 = OFF)
-        self._pin_prog = None           # CfgPinProg: the weight unit (fp_cargo.weight_unit)
-        self._fuel_cutoffs = [None] * 4  # FuelCutoff1-4: 1 = RUN, 0 = CUTOFF
 
         # Control surface levers (ECON)
         self._flap_lever = None     # Qh389 FlapLever 0-6
@@ -626,32 +638,16 @@ class Script():  # pylint: disable=too-many-instance-attributes
             pass
 
     def _on_int_var(self, key, value):
-        """Plain integers: McpBankLim, HdgTru, Elev, GroundSpeed, weights, CG, cargo, arrival."""
+        """Plain integers: McpBankLim, HdgTru, Elev, GroundSpeed, weights."""
         try:
             n = int(value)
         except ValueError:
             return
-        if key in fp_cargo.POWER_SOURCES:
-            self._power_lights[key] = n
-            return
         attr = {"McpBankLim": "_bank_limit", "HdgTru": "_hdg_true_ref", "Elev": "_elev_ft",
                 "GroundSpeed": "_ground_speed", "EicasGrWt": "_eicas_grwt",
-                "TrueZfw": "_true_zfw", "TrueCg": "_true_cg", "Refueling": "_refueling",
-                "DoorComBits": "_door_com_bits", "ParkBrkLev": "_park_brake_lever",
-                "LtBeacon": "_beacon", "CfgPinProg": "_pin_prog"}.get(key)
+                "TrueZfw": "_true_zfw"}.get(key)
         if attr:
             setattr(self, attr, n)
-
-    def _on_fuel_cutoff(self, key, value):
-        """FuelCutoff1-4: fp_cargo counts the running engines (switch in RUN) for the telemetry."""
-        try:
-            self._fuel_cutoffs[int(key[-1]) - 1] = int(value)
-        except (ValueError, IndexError):
-            pass
-
-    def _on_fuelqty(self, _key, value):
-        """FuelQty: kept raw, decoded by fp_cargo for the cargo telemetry."""
-        self._fuelqty = value
 
     def _on_misc_flt_data(self, _key, value):
         """MiscFltData: IAS x10; OAT x10; TAT x10; wind dir; wind speed; magnetic variation x10."""
@@ -1002,10 +998,10 @@ class Script():  # pylint: disable=too-many-instance-attributes
         if full or self._sent_state.get("curtain_open") != self._curtain_open:
             update["flight_deck_curtain_open"] = self._curtain_open
 
-        # Cargo loading (fp_cargo.py, --allow-cargo-loading) -- delta-tracked as a whole
-        cargo = self._cargo_telemetry()
-        if full or self._sent_state.get("cargo") != cargo:
-            update.update(cargo)
+        # frankencargo on this network (for Flight Centre's Cargo page) -- delta-tracked
+        fcargo = self._frankencargo_info()
+        if full or self._sent_state.get("frankencargo", "unsent") != fcargo:
+            update["frankencargo"] = fcargo
 
         # Captain's barometric setting — delta-tracked.
         capt_baro_mode, capt_baro_hpa = self._parse_capt_baro()
@@ -1063,148 +1059,72 @@ class Script():  # pylint: disable=too-many-instance-attributes
             self._sent_state["is_freighter"] = update["is_freighter"]
         if "flight_deck_curtain_open" in update:
             self._sent_state["curtain_open"] = update["flight_deck_curtain_open"]
-        if "cargo_loading_allowed" in update:
-            self._sent_state["cargo"] = {k: update[k] for k in self._cargo_telemetry()}
+        if "frankencargo" in update:
+            self._sent_state["frankencargo"] = update["frankencargo"]
 
-    def _cargo_state(self):
-        """Return the PSX state fp_cargo decides and reports on."""
-        return {"on_ground": self._on_ground, "door_open_bits": self._door_open_bits,
-                "door_com_bits": self._door_com_bits, "true_cg": self._true_cg,
-                "true_zfw": self._true_zfw, "eicas_grwt": self._eicas_grwt,
-                "fuelqty": self._fuelqty, "refueling": self._refueling,
-                "park_brake_lever": self._park_brake_lever, "beacon": self._beacon,
-                "pin_prog": self._pin_prog,
-                "fuel_cutoffs": list(self._fuel_cutoffs), **self._power_lights}
+    # -- frankencargo (Mats 2026-11-29: Flight Centre's Cargo is retired; its new Cargo page sends
+    # Trips to frankencargo's standby slot through us) ------------------------------------------
 
-    def _cargo_telemetry(self):
-        """Return the cargo fields for the telemetry (only the flag without the option)."""
-        return fp_cargo.telemetry(self._cargo_allowed(), self._cargo_state())
-
-    def _on_cargo_state(self, data):
-        """Apply Flight Centre's cargo_state: ZFW, CG and cargo doors (fp_cargo decides)."""
-        if self._refused_for_frankencargo("cargo_state"):
+    def _on_frankencargo_addon(self, text):
+        """Note a frankencargo's HELLO (for the telemetry) and pass its UPLOADED answers on."""
+        parts = text.split(":", 2)
+        if len(parts) != 3 or parts[0] == self._my_uuid:
             return
-        writes, notes = fp_cargo.apply(data, self._cargo_allowed(), self._cargo_state())
-        for note in notes:
-            self.logger.info("Cargo loading: %s", note)
-        if writes and not self.psx_connected:
-            self.logger.info("Cargo loading: no PSX connection, nothing written")
+        who, kind, payload = parts
+        if kind not in ("HELLO", "UPLOADED"):
             return
-        for name, value in writes:
-            if name == "TrueZfw":
-                self.logger.info("Cargo loading: %s = %s lb (%.0f kg)", name, value,
-                                 value * fp_cargo.LB_KG)
-            else:
-                self.logger.info("Cargo loading: %s = %s", name, value)
-            # send and cache: PSX and the router never echo our own write back, and the
-            # subscriber callbacks keep our state (and so the telemetry) current
-            self.psx.send(name, str(value))
-            self.psx._set(name, str(value))  # pylint: disable=protected-access
-
-    def _on_flightcentre_warning(self, data):
-        """Show/clear the red FLIGHTCENTRE EICAS warning (fp_cargo.warning decides)."""
-        if self._refused_for_frankencargo("flightcentre_warning"):
+        try:
+            body = frankencargo_decode(payload)
+        except (ValueError, zlib.error, binascii.Error):
             return
-        value, note = fp_cargo.warning(data, self._cargo_allowed(),
-                                       self.psx.get("FreeMsgW") if self.psx else None)
-        self.logger.info("Flight Centre: %s", note)
-        if self._cargo_allowed() and fp_cargo.is_tail_tip(data):
-            self._start_tail_tip()
-        if value is None:
+        if not isinstance(body, dict):
             return
-        if not self.psx_connected:
-            self.logger.info("Flight Centre: no PSX connection for the EICAS warning")
+        if kind == "HELLO":
+            self._frankencargo[who] = {"name": body.get("name"), "role": body.get("role"),
+                                       "version": body.get("version"), "at": time.monotonic()}
             return
-        self.psx.send("FreeMsgW", value)
-        self.psx._set("FreeMsgW", value)  # pylint: disable=protected-access
-
-    def _frankencargo_heard(self):
-        """Note a frankencargo's addon message: it runs the cargo here (warn loudly at first)."""
-        was = self._frankencargo_present()
-        self._frankencargo_at = time.monotonic()
-        if not was:
-            self._frankencargo_banner(True)
-
-    def _frankencargo_present(self) -> bool:
-        """Return whether a frankencargo was heard within fp_cargo.FRANKENCARGO_HEARD_S."""
-        return (self._frankencargo_at is not None and
-                time.monotonic() - self._frankencargo_at < fp_cargo.FRANKENCARGO_HEARD_S)
-
-    def _frankencargo_banner(self, present: bool):
-        """Log loudly that Flight Centre's cargo commands are refused (or accepted again)."""
-        if not self.args.allow_cargo_loading:
+        task = self._fc_uploads.pop(str(body.get("id")), None)
+        if task is None:
             return
-        rule = "=" * 72
-        if present:
-            lines = ["FRANKENCARGO RUNS THE CARGO ON THIS NETWORK",
-                     "Flight Centre's cargo loading commands are REFUSED while it runs",
-                     "(ZFW, CG, doors, printer warnings): use frankencargo's page instead."]
-        else:
-            lines = ["frankencargo no longer heard on this network:",
-                     "Flight Centre's cargo loading commands are accepted again."]
-        for line in [rule] + lines + [rule]:
-            self.logger.warning("Cargo loading: %s", line)
+        task.cancel()
+        self.logger.info("Flight Centre's Trip %s: frankencargo %s %s", body.get("id"),
+                         body.get("name"), "took it" if body.get("ok") else
+                         f"refused it ({body.get('error')})")
+        self._reverse_sync_queue.put_nowait({
+            "type": "cargo_trip_uploaded", "upload_id": body.get("id"), "ok": bool(body.get("ok")),
+            "error": body.get("error"), "name": body.get("name")})
 
-    def _cargo_allowed(self) -> bool:
-        """--allow-cargo-loading, and no frankencargo running the cargo on this network."""
-        if not self.args.allow_cargo_loading:
-            return False
-        present = self._frankencargo_present()
-        if self._frankencargo_was != present:
-            if self._frankencargo_was is not None and not present:
-                self._frankencargo_banner(False)
-            self._frankencargo_was = present
-        return not present
-
-    def _refused_for_frankencargo(self, what: str) -> bool:
-        """Return True (and warn at most every 30 s) if a Flight Centre cargo command is refused."""
-        if not self.args.allow_cargo_loading or self._cargo_allowed():
-            return False
+    def _frankencargo_info(self):
+        """Return {"name", "role", "version"} of the frankencargo running the cargo, or None."""
         now = time.monotonic()
-        if now - self._frankencargo_warned_at >= 30:
-            self._frankencargo_warned_at = now
-            self.logger.warning("Cargo loading: Flight Centre's %s REFUSED: "
-                                "frankencargo runs the cargo on this network", what)
-        return True
-
-    def _start_tail_tip(self):
-        """Lift PSX's nose onto the tail (fp_cargo.tail_tip_pitch) if parked and not already."""
-        if self._tail_tip_task is not None and not self._tail_tip_task.done():
-            self.logger.info("Tail tip: already lifting the nose")
-            return
-        why = self._tail_tip_refusal()
-        if why:
-            self.logger.info("Tail tip: no pitch-up (%s)", why)
-            return
-        self._tail_tip_task = asyncio.ensure_future(self._tail_tip())
-
-    def _tail_tip_refusal(self) -> Optional[str]:
-        """Return why the tail tip can't lift the nose now, or None."""
-        if not self.psx_connected:
-            return "no PSX connection"
-        if self._on_ground is not True:
-            return "not on the ground"
-        speed = self._ground_speed if self._ground_speed is not None else self._tas_kt
-        if speed is None or speed > fp_cargo.TIP_MAX_GS_KT:
-            return f"not parked (ground speed {speed})"
+        heard = [p for p in self._frankencargo.values() if now - p["at"] < FRANKENCARGO_HEARD_S]
+        for p in sorted(heard, key=lambda p: p.get("role") not in ("active", "standalone")):
+            return {"name": p.get("name"), "role": p.get("role"), "version": p.get("version")}
         return None
 
-    async def _tail_tip(self):
-        """Write a rising, then held, pitch ~20 times a second, then stop: PSX settles back."""
-        self.logger.info("Tail tip: lifting the nose to %.1f deg (PSX shows about 12)",
-                         fp_cargo.TIP_PITCH_DEG)
-        loop = asyncio.get_running_loop()
-        start = loop.time()
-        while (pitch := fp_cargo.tail_tip_pitch(loop.time() - start)) is not None:
-            why = self._tail_tip_refusal()
-            value = fp_cargo.with_pitch(self.psx.get("PiBaHeAlTas"), pitch) if not why else None
-            if value is None:
-                self.logger.info("Tail tip: stopped (%s)", why or "no PiBaHeAlTas from PSX")
-                return
-            # not cached: PSX's own PiBaHeAlTas keeps arriving and is the base of each write
-            self.psx.send("PiBaHeAlTas", value)
-            await asyncio.sleep(fp_cargo.TIP_STEP_S)
-        self.logger.info("Tail tip: done, PSX lets the nose down by itself")
+    def _on_cargo_trip_upload(self, data):
+        """Pass Flight Centre's Trip to frankencargo's standby slot (addon=FRANKENCARGO UPLOAD)."""
+        upload_id = str(data.get("upload_id") or uuid.uuid4())
+        if not self.psx_connected:
+            self._upload_failed(upload_id, "frankenpush isn't connected to PSX")
+            return
+        body = {"id": upload_id, "trip": data.get("trip"), "by": data.get("by"),
+                "title": data.get("title")}
+        self.psx.send("addon", f"FRANKENCARGO:{self._my_uuid}:UPLOAD:{frankencargo_encode(body)}")
+        self.logger.info("Flight Centre (%s) sent a Trip to frankencargo's standby slot (%s)",
+                         data.get("by"), upload_id)
+        self._fc_uploads[upload_id] = asyncio.ensure_future(self._upload_timeout(upload_id))
+
+    async def _upload_timeout(self, upload_id):
+        """Give up on an upload nobody answered."""
+        await asyncio.sleep(FRANKENCARGO_UPLOAD_TIMEOUT_S)
+        if self._fc_uploads.pop(upload_id, None) is not None:
+            self._upload_failed(upload_id, "no frankencargo answered")
+
+    def _upload_failed(self, upload_id, why):
+        self.logger.warning("Flight Centre's Trip %s: %s", upload_id, why)
+        self._reverse_sync_queue.put_nowait({"type": "cargo_trip_uploaded", "upload_id": upload_id,
+                                             "ok": False, "error": why, "name": None})
 
     def _queue_initial_status(self):
         """Queue the currently-known door lock, seatbelt, variant and curtain state.
@@ -1421,15 +1341,6 @@ class Script():  # pylint: disable=too-many-instance-attributes
                 self.psx.subscribe(name, self._on_mcp_button)
             for name in ("McpBankLim", "HdgTru", "Elev", "GroundSpeed", "EicasGrWt", "TrueZfw"):
                 self.psx.subscribe(name, self._on_int_var)
-            # Cargo loading (always subscribed, the subscribe-once rule; used with the option)
-            for name in ("TrueCg", "Refueling", "DoorComBits") + fp_cargo.POWER_SOURCES:
-                self.psx.subscribe(name, self._on_int_var)
-            self.psx.subscribe("FuelQty", self._on_fuelqty)
-            for name in ("ParkBrkLev", "LtBeacon", "CfgPinProg"):
-                self.psx.subscribe(name, self._on_int_var)
-            for name in ("FuelCutoff1", "FuelCutoff2", "FuelCutoff3", "FuelCutoff4"):
-                self.psx.subscribe(name, self._on_fuel_cutoff)
-            self.psx.subscribe("FreeMsgW")   # cached: FLIGHTCENTRE is cleared only if ours
             self.psx.subscribe("MiscFltData", self._on_misc_flt_data)
             self.psx.subscribe("FltDkDoorTurn", self._on_fltdk_door_turn)
             self.psx.subscribe("CallFrCabin", self._on_call_fr_cabin)
@@ -1469,14 +1380,14 @@ class Script():  # pylint: disable=too-many-instance-attributes
         is needed here: FRDP PING is only ever sent to full router peers
         (is_frankenrouter), and SUBSCRIBE deliberately stops short of
         that - see router/docs/NOTES.md's "FRDP SUBSCRIBE" section.
-        addon=FRANKENCARGO:... means a frankencargo runs the cargo on this
-        network: Flight Centre's cargo commands are refused while it's heard
-        (see _cargo_allowed()). Other addon= messages are ignored
+        addon=FRANKENCARGO:... is frankencargo's: its HELLOs (for the
+        telemetry) and its answers to Flight Centre's Trips (see
+        _on_frankencargo_addon()). Other addon= messages are ignored
         (frankenweather sends its weather to Flight Centre itself since
         2026-11-21: its flight report).
         """
         if value.startswith('FRANKENCARGO:'):
-            self._frankencargo_heard()
+            self._on_frankencargo_addon(value[len('FRANKENCARGO:'):])
             return
         if not value.startswith('FRANKENROUTER:'):
             return
@@ -1584,11 +1495,9 @@ class Script():  # pylint: disable=too-many-instance-attributes
             elapsed += step
             if stationary and (self._tas_kt or 0) >= _STATIONARY_SPEED_THRESHOLD_KT:
                 return
-            # cargo: a door, weight or power change goes out at once while parked (Flight
-            # Centre waits for the doors' new state), and so do the parking brake, engines
-            # and beacon it starts unloading from (with or without the option)
-            if (stationary and
-                    self._sent_state.get("cargo") not in (None, self._cargo_telemetry())):
+            # frankencargo appearing or going: Flight Centre's Cargo page offers the sim at once
+            fcargo = self._frankencargo_info()
+            if stationary and self._sent_state.get("frankencargo", "unsent") != fcargo:
                 return
 
     async def push_loop_coro(self):  # pylint: disable=too-many-statements,too-many-branches
@@ -2053,8 +1962,7 @@ class Script():  # pylint: disable=too-many-instance-attributes
         msg_type = data.get("type")
         handler = {"pingueye_request": self._on_pingueye_request,
                    "formation_steer": self._on_formation_steer,
-                   "cargo_state": self._on_cargo_state,
-                   "flightcentre_warning": self._on_flightcentre_warning}.get(msg_type)
+                   "cargo_trip_upload": self._on_cargo_trip_upload}.get(msg_type)
         if handler:
             handler(data)
             return
@@ -2537,13 +2445,9 @@ class Script():  # pylint: disable=too-many-instance-attributes
                  "V/S knobs (and switches between ALT HOLD and V/S) to fly into formation, "
                  "only while CMD C is engaged with SPD, HDG SEL, ALT or V/S and the bank "
                  "limit at AUTO. See docs/frankenpush.md.")
-        parser.add_argument(
-            '--allow-cargo-loading', action='store_true',
-            help="Let Flight Centre's Cargo page load the aircraft (opt-in): on the ground it "
-                 "then sets PSX's zero fuel weight and CG after each loading step and opens "
-                 "and closes the nose and cargo doors (only while an EXT PWR or APU GEN is "
-                 "available, powering the cargo handling bus). Weights, CG, fuel, doors and "
-                 "power are reported in the telemetry. See docs/frankenpush.md.")
+        # (Mats 2026-11-29: Flight Centre's Cargo is retired; frankencargo loads PSX) still
+        # accepted, so start-script override files that pass it don't stop frankenpush
+        parser.add_argument('--allow-cargo-loading', action='store_true', help=argparse.SUPPRESS)
         parser.add_argument(
             '--worldflight-shop-alerts',
             action='store_true',
@@ -2619,8 +2523,8 @@ class Script():  # pylint: disable=too-many-instance-attributes
             self.logger.setLevel(logging.DEBUG)
             asyncio.get_event_loop().set_debug(True)
         if self.args.allow_cargo_loading:
-            self.logger.info("Cargo loading allowed (--allow-cargo-loading): Flight Centre may set "
-                             "ZFW, CG and the cargo doors on the ground")
+            self.logger.warning("--allow-cargo-loading no longer does anything: Flight Centre's "
+                                "Cargo is retired, frankencargo loads PSX (remove the option)")
 
         print(f"frankenpush version {__version__} starting")
         print(f"Connecting to PSX at {self.args.psx_host}:{self.args.psx_port}")

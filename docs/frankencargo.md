@@ -179,14 +179,16 @@ whether it was taken (an unusable Trip is refused with the reason).
 The protocol is in
 [developers/frankencargo-flightcentre.md](developers/frankencargo-flightcentre.md).
 
-## frankenpush and Flight Centre's Cargo
+## Flight Centre's Cargo is retired
 
-While frankenpush (with `--allow-cargo-loading`) hears a frankencargo on
-the network, it refuses Flight Centre's cargo commands, so Flight Centre's
-Cargo and frankencargo can't both load PSX. See
-[frankenpush.md](frankenpush.md).
+Since 2026-11-29 frankencargo is the only thing that loads PSX: Flight
+Centre's own Cargo is gone, and frankenpush no longer writes PSX's
+weights, CG or doors for it. psxhacks owns the cargo code (the engine,
+the 747-400F data, the Trip format) and its tests; Flight Centre's new
+Cargo page uses a copy of it to plan and simulate Trips and to send them
+to a sim's standby slot (above).
 
-## Differences from Flight Centre's Cargo
+## Differences from Flight Centre's old Cargo
 
 - One Trip per frankencargo, in a file, instead of Flight Centre's
   database; no Planned Flights list, no CONAIR Load Control across sims,

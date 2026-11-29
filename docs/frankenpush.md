@@ -172,97 +172,22 @@ The interface (v1, `formation_version` 1) is defined by Flight Centre. The
 decisions are in `fp_formation.py` (unit tests: `python3 -m unittest
 fp_formation`).
 
-## Cargo loading: Flight Centre's Cargo page loads the freighter (opt-in)
+## frankencargo: Trips from Flight Centre
 
-With `--allow-cargo-loading`, Flight Centre's Cargo page (for a master sim
-with the Freighter variant) may load the aircraft. It plans the load and
-simulates the loading pallet by pallet. After each step it sends the zero
-fuel weight, the CG and the cargo doors it wants, and frankenpush writes
-them to PSX:
+Flight Centre's own Cargo is retired (2026-11-29): frankencargo loads
+PSX, and frankenpush no longer writes PSX's zero fuel weight, CG or cargo
+doors for Flight Centre. (`--allow-cargo-loading` is still accepted so
+older start-script settings keep working, but it does nothing and says
+so.)
 
-- **ZFW and CG** (PSX's `TrueZfw` and `TrueCg`, the real CG: the
-  autopilot's stabiliser trim follows it). PSX updates the EICAS gross
-  weight and the FMC's ZFW itself. `TrueCg` is the CG *with the fuel on
-  board*, and PSX's only CG: PSX keeps a zero fuel CG of its own, moves
-  `TrueCg` as fuel goes in or out, and takes a written `TrueCg` as the
-  CG at the fuel it has then. So Flight Centre sends the CG for PSX's
-  actual fuel (from the fuel per tank frankenpush reports), not the
-  zero fuel CG; during refuelling the CG it sends changes with the fuel.
-  PSX limits `TrueCg` to 8.5-33.0 % MAC.
-- **The nose, side, lower forward, lower aft and bulk cargo doors**, one
-  by one. frankenpush sets PSX's door preset (the Instructor's
-  CLOSE/OPEN/PARK) to OFF for this, so PSX keeps each door as set. PSX
-  switches a door at once; Flight Centre simulates the travel times.
-- **Entry door 1L**, the ground crew's way in: Flight Centre opens it when
-  loading starts and closes it once the captain has accepted the
-  loadsheet, and opens it again when unloading starts. It needs no cargo
-  handling bus power.
+frankenpush carries two things for frankencargo:
 
-**frankencargo takes over.** Cargo loading is moving to the psxhacks addon
-[frankencargo](frankencargo.md), which writes to PSX itself. When
-frankenpush hears a frankencargo on the network (its `addon=FRANKENCARGO`
-messages, sent at least once a minute), it refuses Flight Centre's cargo
-commands: no ZFW, CG or door writes, no tail-tip warning, and its telemetry
-says cargo loading isn't allowed. It logs this in a large warning, and a
-warning for each refused command (at most every 30 seconds). Three minutes
-after the last frankencargo message, Flight Centre's commands are accepted
-again.
+- **Trips from Flight Centre's Cargo page.** It passes them to the
+  frankencargo on the network, which keeps them in its standby slot
+  until its crew makes one the active Trip, and reports back whether it
+  was taken.
+- **Whether a frankencargo runs here**, in the telemetry, so Flight
+  Centre knows which sims can take a Trip.
 
-Only on the ground, and the cargo doors only while the cargo handling bus has
-power: an EXT PWR or APU GEN available but not connected to the main
-buses (its button shows AVAIL, not ON). Otherwise the doors stay as they
-are and the log says why. Values outside PSX's ranges are ignored.
-
-In its telemetry frankenpush reports `cargo_loading_allowed`, the doors
-(`cargo_doors`), whether the cargo handling bus has power and why not
-(`cargo_power_ok`, `cargo_power_text`), the ZFW, gross weight, CG, fuel per
-tank (mains 1-4, reserves 2/3, centre, stabiliser, AUX) and refuelling.
-While parked, a change goes out at once (normally every 60 s then).
-Without the option frankenpush ignores Flight Centre's loading messages and
-reports only `"cargo_loading_allowed": false`, `weight_unit` and the four
-arrival fields below.
-
-For unloading at the destination, Flight Centre starts once the aircraft
-has flown, landed and parked with the parking brake set, all engines off
-and the beacon off (the ground crew doesn't come near before that). With
-or without the option, frankenpush reports, and sends at once while parked
-when one changes:
-
-- `on_ground`: PSX's own on-ground state (`OnGround`).
-- `parking_brake`: the parking brake lever set (`ParkBrkLev`).
-- `engines_running`: 0-4, the engines whose fuel control switch is in RUN
-  (`FuelCutoff1`-`4`): an engine stops counting the moment its switch goes
-  to CUTOFF.
-- `beacon_on`: the beacon switch in either ON position (`LtBeacon`).
-
-Each is `null` until PSX has sent it.
-
-`weight_unit` (with or without the option) is PSX's weight unit setting,
-`"kg"` or `"lb"`, as the EICAS and the FMC show weights: bit `0x100000` of
-`CfgPinProg` (Qi30) set means kg. Flight Centre uses it as the default
-unit on its cargo pages. `null` until PSX has sent it.
-
-PSX doesn't tip onto its tail with the CG far aft by itself. Flight Centre
-simulates it, and tells the crew: it sends `flightcentre_warning`, and
-frankenpush puts a red **FLIGHTCENTRE** EICAS warning on PSX (with MASTER
-WARNING and the aural), the cue to look at Flight Centre's page, which
-tells the rest of the story.
-
-When the warning's `reason` is "tail tip" and the aircraft is parked (on
-the ground, ground speed under 1 kt), frankenpush also lifts the nose:
-it writes PSX's pitch about 20 times a second, rising smoothly to about
-12 degrees (where the 747's tail meets the ground) over 3 s, holds it for
-5 s, then stops. PSX pivots about the main gear (the flight deck rises
-about 20 ft), and the outside view (MSFS, through PSX's boost feed)
-follows smoothly. After the last write PSX lets the nose down by itself
-in about 2 s, with a small dip below level, and is settled about 4 s
-later. A second tail tip during the lift is ignored; the lift stops early
-if the aircraft leaves the ground or starts moving. The pitch-up happens
-once per warning; the aircraft doesn't stay on its tail. It stays until Flight Centre clears it; the
-crew can cancel the MASTER WARNING lights as usual. frankenpush clears it
-only while it is still its own text, so another add-on's free warning
-(frankenrouter's ROUTER, a WorldFlight alert) is never wiped. Also only
-with `--allow-cargo-loading`.
-
-The decisions are in `fp_cargo.py` (unit tests: `python3 -m unittest
-fp_cargo`).
+The protocol is in
+[developers/frankencargo-flightcentre.md](developers/frankencargo-flightcentre.md).

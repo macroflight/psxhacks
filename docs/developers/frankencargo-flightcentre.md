@@ -60,6 +60,7 @@ to a file") and what Flight Centre sends.
 ## Simulating a Trip in Flight Centre
 
 The engine's loading simulation is the same as frankencargo's.
+
 - **Start, run and answer:** `loading.start`, `loading.tick` and
   `loading.decide`.
 - **The aircraft:** `virtual` for the simulated aircraft's weights, doors,
@@ -78,27 +79,32 @@ frankencargo, whether or not they own the sim. frankencargo keeps it in
 its standby slot until its crew makes it the active Trip or discards it.
 A newer upload replaces the one waiting.
 
-1. **Flight Centre to frankenpush** (portal message):
-   `{"type": "cargo_trip_upload", "upload_id": "<unique>", "trip": {...},
-   "by": "<user name>", "title": "<optional note>"}`.
-2. **frankenpush to the PSX network:**
-   `addon=FRANKENCARGO:<frankenpush's uuid>:UPLOAD:<blob>`.
-   - The blob is `{"id": upload_id, "trip", "by", "title"}`, as
-     `cluster.encode` makes it: `j` + JSON, or `z` + base64(zlib(JSON)).
-   - frankenrouters pass it to the sim's frankencargos. Every one keeps
-     it; only the one that runs the cargo (active or standalone) answers.
-3. **frankencargo to the PSX network:**
-   `addon=FRANKENCARGO:<its uuid>:UPLOADED:<blob {"id", "ok", "error", "name"}>`.
-   - `ok` false comes with the reason, e.g. "not a usable Trip: ...".
-4. **frankenpush to Flight Centre** (portal message back):
-   `{"type": "cargo_trip_uploaded", "upload_id", "ok", "error", "name"}`.
-   - Without an answer within 20 s, frankenpush sends `ok: false,
-     error: "no frankencargo answered"`.
+**1. Flight Centre to frankenpush** (portal message):
+`{"type": "cargo_trip_upload", "upload_id": "<unique>", "trip": {...},
+"by": "<user name>", "title": "<optional note>"}`.
+
+**2. frankenpush to the PSX network:**
+`addon=FRANKENCARGO:<frankenpush's uuid>:UPLOAD:<blob>`.
+
+- The blob is `{"id": upload_id, "trip", "by", "title"}`, as
+  `cluster.encode` makes it: `j` + JSON, or `z` + base64(zlib(JSON)).
+- frankenrouters pass it to the sim's frankencargos. Every one keeps it;
+  only the one that runs the cargo (active or standalone) answers.
+
+**3. frankencargo to the PSX network:**
+`addon=FRANKENCARGO:<its uuid>:UPLOADED:<blob {"id", "ok", "error", "name"}>`.
+When `ok` is false, `error` gives the reason, e.g. "not a usable Trip: ...".
+
+**4. frankenpush to Flight Centre** (portal message back):
+`{"type": "cargo_trip_uploaded", "upload_id", "ok", "error", "name"}`.
+Without an answer within 20 s, frankenpush sends `ok: false, error: "no
+frankencargo answered"`.
 
 ## Which sims can take a Trip
 
 frankenpush's telemetry has `frankencargo`, built from the frankencargo
 HELLOs it hears (at least one a minute):
+
 - **Heard within 3 minutes:** `{"name", "role", "version"}` of the one
   that runs the cargo.
 - **Otherwise:** `null`.

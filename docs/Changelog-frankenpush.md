@@ -1,5 +1,15 @@
 # frankenpush changelog
 
+## Unreleased
+
+- **Flight Centre's Cargo is retired: frankencargo loads PSX.**
+  frankenpush no longer sets PSX's zero fuel weight, CG and cargo doors
+  for Flight Centre, and no longer sends the cargo fields in its
+  telemetry. Instead it passes Trips from Flight Centre's new Cargo page
+  to frankencargo's standby slot, and tells Flight Centre which sims run
+  a frankencargo. `--allow-cargo-loading` does nothing any more (remove
+  it from your start-script settings).
+
 ## 1.10.0 (2026-11-28)
 
 - **Flight Centre's cargo loading is refused while frankencargo runs.**
