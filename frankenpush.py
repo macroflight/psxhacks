@@ -1091,7 +1091,8 @@ class Script():  # pylint: disable=too-many-instance-attributes
                          body.get("name"), "took it" if body.get("ok") else
                          f"refused it ({body.get('error')})")
         self._reverse_sync_queue.put_nowait({
-            "type": "cargo_trip_uploaded", "upload_id": body.get("id"), "ok": bool(body.get("ok")),
+            "type": "cargo_trip_uploaded", "protocol_version": PUSH_PROTOCOL_VERSION,
+            "upload_id": body.get("id"), "ok": bool(body.get("ok")),
             "error": body.get("error"), "name": body.get("name")})
 
     def _frankencargo_info(self):
@@ -1123,7 +1124,9 @@ class Script():  # pylint: disable=too-many-instance-attributes
 
     def _upload_failed(self, upload_id, why):
         self.logger.warning("Flight Centre's Trip %s: %s", upload_id, why)
-        self._reverse_sync_queue.put_nowait({"type": "cargo_trip_uploaded", "upload_id": upload_id,
+        self._reverse_sync_queue.put_nowait({"type": "cargo_trip_uploaded",
+                                             "protocol_version": PUSH_PROTOCOL_VERSION,
+                                             "upload_id": upload_id,
                                              "ok": False, "error": why, "name": None})
 
     def _queue_initial_status(self):
@@ -2027,6 +2030,8 @@ class Script():  # pylint: disable=too-many-instance-attributes
         """
         while True:
             message = await self._reverse_sync_queue.get()
+            # (2026-11-29) Flight Centre closes the connection on a message without it (4002)
+            message.setdefault("protocol_version", PUSH_PROTOCOL_VERSION)
             await ws.send_json(message)
             msg_type = message.get("type")
             if msg_type == "flight_deck_door":
