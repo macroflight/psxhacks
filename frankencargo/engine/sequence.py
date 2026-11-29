@@ -347,6 +347,10 @@ def _by_priority(ac, plan, rank, tgt, late, f, r):
         if got:
             sub, best = sub + [ld], got
     f2, r2 = best
+    if fit.out_of_time() and len(f2["placed"]) < len(f["placed"]):
+        # (out of time, the search cut short: psxhacks' campaign, seed 252 -- only the cargo aboard was left, every new
+        # load out) the given placement then, rather than one that leaves more out
+        return f, r
     f2 = dict(f2, unplaced=dict(f2["unplaced"]))
     for ld in free:
         if ld not in sub:

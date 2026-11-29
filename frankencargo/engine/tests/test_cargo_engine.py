@@ -688,6 +688,21 @@ class TestDoorPastCargoAboard(unittest.TestCase):
         self.assertEqual(sequence.choose_doors(ac, items)["NEW"], "nose")
 
 
+class TestByPriorityOutOfTime(unittest.TestCase):
+    def test_out_of_time_keeps_the_given_placement(self):
+        # (psxhacks' campaign, seed 252) the budget gone, every attempt cut short: _by_priority found only the cargo
+        # aboard and left every new load out -- the given placement, with more placed, stays
+        ac = aircraft.load()
+        plan = model.clean_plan(ac, {"loads": [pmc(1), pmc(2), pmc(3)], "fuel_remaining": 0, "fuel_planned": 0})
+        f = {"placed": {"P1": {}, "P2": {}}, "unplaced": {"P3": "NO ROOM LEFT"}}
+        r = {"problems": [], "restriction": None}
+        cut = {"placed": {}, "unplaced": {"P1": "NO ROOM LEFT", "P2": "NO ROOM LEFT", "P3": "NO ROOM LEFT"}}
+        with mock.patch.object(fit, "fit", lambda *a, **k: cut), mock.patch.object(fit, "out_of_time", lambda: True), \
+                mock.patch.object(sequence, "plan_order", lambda *a, **k: {"restriction": None, "problems": []}):
+            got = sequence._by_priority(ac, plan, {}, None, "balance", f, r)
+        self.assertIs(got[0], f)
+
+
 class TestMayFitOnTop(unittest.TestCase):
     def test_only_with_a_free_place(self):
         # (psxhacks' campaign, finding 5) _by_priority tries a later load on top only if one of its places is free
