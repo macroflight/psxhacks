@@ -1165,3 +1165,15 @@ class TestItemsHaveDoors(unittest.TestCase):
         plan, res = make([pmc(1), pmc(2)], 0, 0)
         its = loading._items(res, plan)
         self.assertEqual(its["P1"]["doors"], res["placed"]["P1"]["doors"])
+
+
+
+class TestNotIntoTheWayOfOneRollingIn(unittest.TestCase):
+    def test_not_into_the_way_of_one_rolling_in_elsewhere(self):
+        # (psxhacks' campaign, seed 173) P03 rolling in from the side door to HR still has to pass PL: PIPE1 may not
+        # start in through the nose door to cells including PL
+        items = {"P03": {"cells": [("main", 8, "R")], "deck": "main"},
+                 "PIPE1": {"cells": [("main", 10, "L"), ("main", 11, "L"), ("main", 12, "L"), ("main", 13, "L")],
+                           "deck": "main"}}
+        st = {"aboard": {}, "doors": {"side": {"job": {"id": "P03", "dir": "in"}}, "nose": {"job": None}}}
+        self.assertEqual(loading._in_the_way(AC, st, items, "PIPE1", "nose"), ["P03"])

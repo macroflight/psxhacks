@@ -328,9 +328,15 @@ def _in_the_way(ac, st, items, i, door):
         return []
     # (psxhacks' campaign, seed 92) one rolling in through another door counts at its place too: P01-2 came in by the
     # side door past PIPE1, still on its way in through the nose door to cells in P01-2's way
-    moving = {d["job"]["id"] for d in st.get("doors", {}).values() if d.get("job") and d["job"]["dir"] == "in"}
-    return sorted(j for j in set(st["aboard"]) | moving if j != i and j in items and
-                  items[j]["deck"] == items[i]["deck"] and set(items[j]["cells"]) & p)
+    moving = {d["job"]["id"]: n for n, d in st.get("doors", {}).items() if d.get("job") and d["job"]["dir"] == "in"}
+    out = {j for j in set(st["aboard"]) | set(moving) if j != i and j in items and
+           items[j]["deck"] == items[i]["deck"] and set(items[j]["cells"]) & p}
+    # (seed 173) nor may its place be in the way of one still rolling in through another door: PIPE1 started in through
+    # the nose door to PL while P03, rolling in from the side door, still had to pass PL
+    mine = set(items[i]["cells"])
+    out |= {j for j, n in moving.items() if j != i and j in items and n != door and
+            items[j]["deck"] == items[i]["deck"] and mine & sequence.path(ac, items[j], n)}
+    return sorted(out)
 
 
 def _ground(plan, st):
@@ -434,12 +440,13 @@ def auto_decide(ac, plan, result, st, rng):
         soon = (dec.get("eta") or 0) - st["t"] <= AUTO_WAIT_S
         choice = "last" if "last" in opts else ("wait" if soon or "leave" not in opts else "leave")
     elif dec["kind"] == "stuck":
-        # (still stuck with the support in place: waiting changes nothing -- psxhacks' campaign, seeds 51/38)
-        choice = "leave" if "leave" in opts else ("abort" if dec.get("after_support") and "abort" in opts else "wait")
+        # (still stuck with the support in place: waiting changes nothing -- the loadmaster never aborts (Mats): the
+        # question is left to the crew)
+        choice = "leave" if "leave" in opts else (None if dec.get("after_support") else "wait")
     elif dec["kind"] == "heavy":
-        choice = "takeoff"
+        choice = None if dec.get("arrival") else "takeoff"   # (unsafe at the destination without it: the crew's call)
     elif dec["kind"] == "overweight":
-        choice = "leave"
+        choice = None if dec.get("arrival") else "leave"     # (unsafe at the destination without it: the crew's call)
     elif dec["kind"] == "extra":
         choice = "decline" if dec["offer"]["rehandle"] else "accept"      # (no delay for them)
     elif dec["kind"] == "fuel":
@@ -528,8 +535,11 @@ def _paperwork(ac, plan, result, st, items, by, ev):
         if not p and weights(ac, plan, result, st)["zfw_kg"] > ac.mzfw:
             p = "ZFW OVER THE MAXIMUM"
         if p and not st["decision"]:
-            st["decision"] = {"kind": "heavy", "id": i, "why": p,
-                              "text": "%s IS HEAVIER THAN DECLARED, AND NOW %s. TAKE IT OFF AGAIN, OR ABORT?" % (i, p),
+            arr = _arrival_issue(ac, plan, result, st, by, i)     # (seed 153: taken off, the arrival was unsafe)
+            st["decision"] = {"kind": "heavy", "id": i, "why": p, "arrival": arr,
+                              "text": "%s IS HEAVIER THAN DECLARED, AND NOW %s. %sTAKE IT OFF AGAIN, OR ABORT?" % (
+                                  i, p, ("WITHOUT IT THE AIRCRAFT WOULD NOT BE SAFE ON THE GROUND AT ITS DESTINATION "
+                                         "(%s). " % arr) if arr else ""),
                               "options": ["takeoff", "abort"]}
             ev.append(("decision", st["decision"]["text"]))
 
@@ -721,7 +731,7 @@ def _start_jobs(ac, plan, result, st, items, by, rng, ev):
             if rng.random() < _odds(st, "NO_SHOW") and not st.get("late_once", {}).get(i):
                 _no_show(ac, plan, result, st, items, by, rng, ev, i)
                 return
-            if _weigh_in(ac, result, st, by, rng, ev, i):
+            if _weigh_in(ac, plan, result, st, by, rng, ev, i):
                 return                              # (too heavy for its place: the crew is asked)
         ins, outs = _under_way(st)
         way = _in_the_way(ac, st, items, i, name)
@@ -1050,7 +1060,7 @@ def _stage_next(ac, plan, result, st, items, by, rng, ev, name, d, rank):
         if rng.random() < _odds(st, "NO_SHOW") and not st.get("late_once", {}).get(i):
             _no_show(ac, plan, result, st, items, by, rng, ev, i)
             return
-        if _weigh_in(ac, result, st, by, rng, ev, i):
+        if _weigh_in(ac, plan, result, st, by, rng, ev, i):
             return                                  # (asked: it stays first in the queue, not on the loader)
     d["queue"].pop(0)
     full = move_s(by[i], items[i]["deck"], rng) * _pace(st)
@@ -1059,7 +1069,26 @@ def _stage_next(ac, plan, result, st, items, by, rng, ev, name, d, rank):
     ev.append(("load", "%s ON THE LOADER, RAISED TO THE %s (%s STILL MOVING IN)" % (i, DOOR_NAMES[name], j["id"])))
 
 
-def _weigh_in(ac, result, st, by, rng, ev, i):
+def _arrival_issue(ac, plan, result, st, by, i):
+    """(psxhacks' campaign, seed 153) what leaving i behind does at the destination: the cargo the loading will end
+    with, without i, on the ground at any fuel up to the planned (the landing fuel isn't known) -- a problem only if
+    the aircraft would have been safe with i. None if fine."""
+    items = _items(result, plan)
+    gone = set(st["missing"]) | set(st["offloaded"])
+    final = [x for x in all_ids(result) if x not in gone]
+    fuels = balance.fuel_breakpoints(ac, 0, plan["fuel_planned"])
+    tiedown = bool(plan.get("tiedown"))
+
+    def cargo(ids):
+        return [(st["kg"].get(x, by[x]["kg"]), items[x]["arm"]) for x in ids if x in items]
+    for f in fuels:                         # (at a fuel where it was safe with i, and isn't without)
+        without = sequence._check(ac, cargo([x for x in final if x != i]), [f], tiedown)[1]
+        if without and not sequence._check(ac, cargo(final), [f], tiedown)[1]:
+            return "%s WITH %s KG FUEL" % (without, "{:,}".format(round(f)))
+    return None
+
+
+def _weigh_in(ac, plan, result, st, by, rng, ev, i):
     """(Mats) the ground crew's look at a ULD as it reaches the door: mostly heavier than the paperwork says, now and
     then -- an LMC. Too heavy for its place (its position's limit, its ULD's rating): the crew is asked, leave it
     behind or abort (psxhacks' campaign, seeds 35/153: SARC1 weighed 18,330 kg went to GL+HL anyway, 9,165 kg a
@@ -1076,9 +1105,12 @@ def _weigh_in(ac, result, st, by, rng, ev, i):
     over = _limit_issue(ac, result, by, i, st["kg"][i])
     if not over or st["decision"]:
         return False
-    st["decision"] = {"kind": "overweight", "id": i, "why": over,
-                      "text": "%s WEIGHS %s KG: %s AT %s. LEAVE IT BEHIND, OR ABORT?" % (
-                          i, "{:,}".format(st["kg"][i]), over, "+".join(result["placed"][i]["positions"])),
+    arr = _arrival_issue(ac, plan, result, st, by, i)
+    st["decision"] = {"kind": "overweight", "id": i, "why": over, "arrival": arr,
+                      "text": "%s WEIGHS %s KG: %s AT %s. %sLEAVE IT BEHIND, OR ABORT?" % (
+                          i, "{:,}".format(st["kg"][i]), over, "+".join(result["placed"][i]["positions"]),
+                          ("WITHOUT IT THE AIRCRAFT WOULD NOT BE SAFE ON THE GROUND AT ITS DESTINATION (%s). " % arr)
+                          if arr else ""),
                       "options": ["leave", "abort"]}
     ev.append(("decision", st["decision"]["text"]))
     return True
@@ -1262,7 +1294,13 @@ def _no_show(ac, plan, result, st, items, by, rng, ev, i):
                                      ["abort"]}
         ev.append(("decision", st["decision"]["text"]))
         return
-    ok = _replan(ac, plan, result, st, items, rest)
+    # (psxhacks' campaign, seed 153) the rest may be safe to load, but not at the destination -- landing with less fuel:
+    # then the crew decides, as when the rest isn't safe (checked before the queues are re-ordered without it)
+    arr = _arrival_issue(ac, plan, result, st, by, i)
+    if arr:
+        ok, st["_why"] = False, "AT THE DESTINATION: " + arr
+    else:
+        ok = _replan(ac, plan, result, st, items, rest)
     trace(st, "no_show", id=i, rest_safe=ok, why=st.get("_why") if not ok else None)
     if ok:
         for d in st["doors"].values():
