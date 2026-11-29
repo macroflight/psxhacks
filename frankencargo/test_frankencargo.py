@@ -403,6 +403,11 @@ class FakeApp:  # pylint: disable=too-few-public-methods,too-many-instance-attri
         """Return True (the simulated aircraft) unless PSX is connected, as App does."""
         return not self.psx_connected
 
+    @staticmethod
+    def debug_info():
+        """Return the bug report's extras (App has them all)."""
+        return {"frankencargo": {"version": "test"}, "psx": None, "log_tail": []}
+
     def replace_trip(self, data, force=False):
         """Put a new Trip in place of this one (refused while busy unless forced, as App does)."""
         busy = self.trip.busy_text()

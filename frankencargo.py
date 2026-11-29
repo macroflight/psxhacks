@@ -355,6 +355,39 @@ class App:  # pylint: disable=too-many-instance-attributes
         """
         return not (self.psx_link is not None and self.psx_link.state.connected)
 
+    def debug_info(self, log_lines=3000):
+        """Return what a bug report needs beyond the Trip (Mats 2026-11-29).
+
+        PSX's and the simulated aircraft's state, this frankencargo's role and the others heard,
+        and the end of its log.
+        """
+        s = self.psx_link.state if self.psx_link is not None else None
+        psx = None if s is None else {
+            "host": self.args.psx_host, "port": self.args.psx_port,
+            "sim_name": self.psx_link.sim_name,
+            **{k: getattr(s, k, None) for k in (
+                "connected", "tail_number", "is_freighter", "cargo_loading_allowed",
+                "cargo_power_ok", "cargo_power_text", "cargo_doors", "zfw_kg", "gross_weight_kg",
+                "cg_pct_mac", "fuel_kg", "weight_unit", "on_ground", "parking_brake",
+                "engines_running", "beacon_on")}}
+        lines = []
+        path = getattr(self.args, "log_path", None)
+        if path:
+            try:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    lines = fh.read().splitlines()[-log_lines:]
+            except OSError as e:
+                lines = [f"(log {path} not readable: {e})"]
+        return {"frankencargo": {"version": VERSION, "name": self.name, "role": self.role(),
+                                 "uuid": self.node.me, "standalone": self.node.standalone,
+                                 "peers": self.node.election.peers,
+                                 "aircraft_in_use": "simulated" if self.link is self.virtual_link
+                                 else "psx", "args": {k: v for k, v in vars(self.args).items()
+                                                      if isinstance(v, (str, int, float, bool))}},
+                "psx": psx,
+                "simulated_aircraft": {"v": self.virtual_link.v, "tail": self.virtual_link.tail},
+                "log_file": path, "log_tail": lines}
+
     def keep_copy(self):
         """Keep a copy of the Trip in saved/ beside the working file, under a descriptive name.
 
@@ -520,7 +553,7 @@ def main():
     parser.add_argument("--debug", action="store_true", help="Debug logging")
     parser.add_argument("--version", action="version", version=VERSION)
     args = parser.parse_args()
-    setup_logging(args.debug, args.log_dir)
+    args.log_path = setup_logging(args.debug, args.log_dir)
     if args.psx_port_override is not None:
         if args.psx_port_override != args.psx_port and "--psx-port" in sys.argv:
             logging.warning("--psx-port-override %d replaces --psx-port %d", args.psx_port_override,

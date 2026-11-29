@@ -957,7 +957,11 @@ class WebUI:  # pylint: disable=too-many-public-methods
                 "version": self.app.version, "plan": row["plan"], "result": row["result"],
                 "loading": row.get("loading"),
                 "view": self.loader.live_view(row["id"]), "events": row["events"],
-                "changes": row["changes"]}
+                "changes": row["changes"],
+                # (Mats 2026-11-29) and everything around it: the whole Trip (every leg: what
+                # came aboard before, what goes on after), PSX, the simulated aircraft, the
+                # cluster, the log
+                "whole_trip": self.trip.data, **self.app.debug_info()}
         stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
         name = f"frankencargo-debug-{'-'.join(self.trip.route)}-leg{row['id']:d}-{stamp}.json"
         return web.Response(text=json.dumps(data, indent=1, default=str),
