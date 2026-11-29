@@ -2007,6 +2007,16 @@ class Frankenrouter():  # pylint: disable=too-many-instance-attributes,too-many-
              if entry.match_name_re.match(client.display_name)),
             None)
 
+    @staticmethod
+    def _gets_frankenrouter_broadcasts(client):
+        """Return True if client_broadcast(exclude_non_frankenrouter=True) reaches the client.
+
+        A frankenrouter, or a client subscribed to FRDP (frankencargo, frankenpush): sending to
+        it by client id as well would deliver the line twice (2026-11-29: every addon=FRANKENCARGO
+        message reached frankencargo twice).
+        """
+        return bool(client.is_frankenrouter or client.frdp_subscribed)
+
     async def client_broadcast(
             self, line, exclude=None, include=None,
             islong=False, isonlystart=False,
@@ -5544,7 +5554,8 @@ class Frankenrouter():  # pylint: disable=too-many-instance-attributes,too-many-
                 ids = {extra_data['frankenweather_forward'], *extra_data.get('forward_ids', ())}
                 matching_peernames = [
                     c.peername for c in self.clients.values()
-                    if c.client_provided_id in ids and c.peername != sender.peername]
+                    if c.client_provided_id in ids and c.peername != sender.peername and
+                    not self._gets_frankenrouter_broadcasts(c)]
                 if sender.upstream:
                     tasks = [self.client_broadcast(line, exclude_non_frankenrouter=True)]
                     if matching_peernames:
@@ -5565,7 +5576,9 @@ class Frankenrouter():  # pylint: disable=too-many-instance-attributes,too-many-
                 self.orchestration_cbfeed(extra_data['orchestration_cbfeed'])
                 ids = set(extra_data.get('forward_ids', ()))   # ... and these clients
                 extra = [c.peername for c in self.clients.values()
-                         if ids and c.client_provided_id in ids and c.peername != sender.peername]
+                         if ids and c.client_provided_id in ids and
+                         c.peername != sender.peername and
+                         not self._gets_frankenrouter_broadcasts(c)]
                 if sender.upstream:
                     tasks = [self.client_broadcast(line, exclude_non_frankenrouter=True)]
                 else:
@@ -5607,7 +5620,9 @@ class Frankenrouter():  # pylint: disable=too-many-instance-attributes,too-many-
                 self.logger.debug("sending with frankenrouters_only: %s", line[:80])
                 ids = set(extra_data.get('forward_ids', ()))   # ... and these clients
                 extra = [c.peername for c in self.clients.values()
-                         if ids and c.client_provided_id in ids and c.peername != sender.peername]
+                         if ids and c.client_provided_id in ids and
+                         c.peername != sender.peername and
+                         not self._gets_frankenrouter_broadcasts(c)]
                 if sender.upstream:
                     tasks = [self.client_broadcast(line, exclude_non_frankenrouter=True)]
                 else:
@@ -5625,7 +5640,7 @@ class Frankenrouter():  # pylint: disable=too-many-instance-attributes,too-many-
                 matching_peernames = [
                     c.peername for c in self.clients.values()
                     if (c.display_name in allowed_names or c.client_provided_id in ids) and
-                    c.peername != sender.peername]
+                    c.peername != sender.peername and not self._gets_frankenrouter_broadcasts(c)]
                 if sender.upstream:
                     tasks = [self.client_broadcast(line, exclude_non_frankenrouter=True)]
                     if matching_peernames:

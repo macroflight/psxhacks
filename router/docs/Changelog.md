@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- frankencargo and frankenpush no longer get every `addon=FRANKENCARGO`
+  message twice (a client that subscribes to the router's FRDP messages
+  was sent such lines both as a "frankenrouter" and by its client id).
+  The same applies to FRANKENWEATHER, ground handling and the other
+  messages sent to frankenrouters plus named clients.
+
 ## 1.45.0 (2026-11-28)
 
 - **frankencargo's messages go only where they're needed.** The new
