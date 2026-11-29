@@ -521,7 +521,10 @@ def _paperwork(ac, plan, result, st, items, by, ev):
         trace(st, "paperwork", id=i, old=old, new=kg)
         ev.append(("lmc", "LOAD CONTROL: PAPERWORK CHECK -- %s WEIGHS %s KG, NOT %s AS DECLARED (LMC %+d KG)" % (
             i, "{:,}".format(kg), "{:,}".format(old), kg - old)))
-        p = _limit_issue(ac, result, by, i, kg) or _safe(ac, plan, st, items)
+        ins, outs = _under_way(st)
+        # (psxhacks' campaign, seed 29) with what's on its way in or out too: SARC1 still rolling in, P02-2 found 830 kg
+        # heavier at SR looked safe -- and once SARC1 was in, the nose gear was under its minimum for half an hour
+        p = _limit_issue(ac, result, by, i, kg) or _safe(ac, plan, st, items, extra_in=ins, extra_out=outs)
         if not p and weights(ac, plan, result, st)["zfw_kg"] > ac.mzfw:
             p = "ZFW OVER THE MAXIMUM"
         if p and not st["decision"]:
