@@ -84,8 +84,9 @@ class PsxLink:  # pylint: disable=too-many-instance-attributes
         connected (MACRO 2026-11-29).
         """
         log.debug("psx: %s", msg)
-        if msg.startswith("Oops") and (self.failed_at is None or time.time() - self.failed_at > 300):
-            self.failed_at = time.time()
+        now = time.time()
+        if msg.startswith("Oops") and (self.failed_at is None or now - self.failed_at > 300):
+            self.failed_at = now
             log.warning("Can't connect to PSX at %s:%d (retrying every 10 s): is the "
                         "frankenrouter running on that port?", self.host, self.port)
 
