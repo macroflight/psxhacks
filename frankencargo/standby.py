@@ -16,6 +16,21 @@ from frankencargo import trip as trip_mod
 log = logging.getLogger(__name__)
 
 
+def fresh(trip):
+    """Return the Trip as plans to load: every leg back to its plan, nothing loaded or logged.
+
+    (2026-11-29) A Trip sent from Flight Centre may have been simulated there, to completion
+    even: here it's loaded for real, so done legs are finished plans again, their loadings,
+    logs and changes go, and the simulated aircraft's state too.
+    """
+    for f in trip["flights"]:
+        if f["status"] in ("done", "loading", "aborted"):
+            f["status"] = "finished"
+        f.update(loading=None, completed_at=None, events=[], next_event=1, changes=[])
+    trip["virtual"] = None
+    return trip
+
+
 class Slot:
     """The standby slot, kept in one JSON file."""
 
@@ -41,6 +56,7 @@ class Slot:
             log.warning("A Trip for the standby slot from %s was refused: %s",
                         body.get("by") or "Flight Centre", e)
             return False, f"not a usable Trip: {e}"
+        trip = fresh(trip)
         slot = {"id": str(body.get("id") or ""), "by": str(body.get("by") or "")[:60],
                 "title": str(body.get("title") or "")[:120],
                 "received_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "trip": trip}

@@ -237,7 +237,11 @@ class TestLoadingAndUnloading(unittest.TestCase):
         self.assertEqual(len(f["loading"]["aboard"]), 5)
         self.assertTrue(f["loading"]["sheet_printed"])      # (the planned fuel was aboard)
         self.assertEqual(round(link.v["zfw_kg"]), aircraft.load().dow_kg + 15000)
-        self.assertTrue(any("LOADSHEET" in p["text"] for p in link.v["printouts"]))
+        # (Mats 2026-11-29) issued, but printed only once the captain accepts it
+        self.assertFalse(any("LOADSHEET" in p["text"] for p in link.v["printouts"]))
+        ld.accept_sheet(1, "CAPTAIN")
+        self.assertTrue(any("LOADSHEET" in p["text"] and "ACCEPTED BY CAPTAIN" in p["text"]
+                            for p in link.v["printouts"]))
         link.control("engines_on")
         link.control("brake_off")
         link.control("beacon_on")
@@ -355,15 +359,15 @@ class TestQuestionTimeout(unittest.TestCase):
         act, _ = self._run(ld, 1000.0 + loader_mod.DECISION_TIMEOUT_S)
         act.assert_called_once_with(1, "fix", "LOADMASTER (NO ANSWER)")
 
-    def test_loadsheet_accepted_for_the_captain(self):
-        """An issued loadsheet nobody accepts is accepted for the captain."""
+    def test_loadsheet_waits_for_the_captain(self):
+        """An issued loadsheet is asked about without a timeout: never accepted for the captain."""
         st = {"phase": "done"}
         ld = self._ld(st, status="done")
         with mock.patch.object(loader_mod, "loadsheet_issued", return_value=True):
             self._run(ld, 1000.0)
-            self.assertEqual(st["ask"]["kind"], "loadsheet")
-            _, acc = self._run(ld, 1000.0 + loader_mod.DECISION_TIMEOUT_S)
-        acc.assert_called_once_with(1, "LOADMASTER FOR THE CAPTAIN")
+            self.assertEqual((st["ask"]["kind"], st["ask"]["safe"]), ("loadsheet", None))
+            _, acc = self._run(ld, 1000.0 + 10 * loader_mod.DECISION_TIMEOUT_S)
+        acc.assert_not_called()
 
     def test_answered_question_clears_its_countdown(self):
         """Once nothing is asked any more, the popup's countdown goes."""
@@ -399,6 +403,23 @@ class TestStandby(unittest.TestCase):
             self.assertEqual(slot.trip()["trip"]["route"], ["KBOS", "EGLL", "EDDF"])
             slot.discard()
             self.assertIsNone(slot.get())
+
+    def test_a_simulated_trip_arrives_as_plans(self):
+        """A Trip simulated to completion in Flight Centre arrives with its legs back to plans."""
+        data = json.loads(json.dumps(trip_mod.new_trip("KBOS-EGLL-EDDF", "BAN", "Test")))
+        data["flights"][0].update(status="done", loading={"aboard": []}, completed_at="x",
+                                  events=[{"id": 1, "t": 0, "kind": "info", "text": "x"}],
+                                  next_event=2, changes=["x"])
+        data["virtual"] = {"v": {}, "log": []}
+        with tempfile.TemporaryDirectory() as d:
+            slot = standby.Slot(os.path.join(d, "trip.standby.json"))
+            self.assertTrue(slot.receive({"id": "u3", "trip": data, "by": "MATS"})[0])
+            got = slot.trip()
+        f = got["flights"][0]
+        self.assertEqual((f["status"], f["loading"], f["completed_at"], f["events"],
+                          f["next_event"], f["changes"]), ("finished", None, None, [], 1, []))
+        self.assertEqual(got["flights"][1]["status"], "draft")
+        self.assertIsNone(got["virtual"])
 
     def test_upload_over_the_network(self):
         """An UPLOAD from frankenpush is kept, and the one running the cargo answers UPLOADED."""

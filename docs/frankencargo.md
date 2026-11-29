@@ -109,7 +109,8 @@ unit, parking brake, fuel control switches and beacon, and writes:
   without it loading pauses ("NO POWER FOR THE DOORS").
 - **PSX's printer** (`PrinterText`): loading started, complete, paused or
   aborted, the loadmaster's questions, last-minute changes, the cargo
-  inspection, customs holds and damage, the loadsheet and the tail tip.
+  inspection, customs holds and damage, the loadsheet (once the captain
+  has accepted it) and the tail tip.
   Each kind can be switched off on the leg page (Aircraft printer).
 - **The tail tip**: if the loading would sit the aircraft on its tail,
   the page shows GAME OVER and frankencargo lifts PSX's nose to about 12
@@ -118,7 +119,9 @@ unit, parking brake, fuel control switches and beacon, and writes:
 
 The loadsheet waits until the cargo inspection and the fuelling are done:
 fuelling counts as done once PSX's fuel has stopped rising for a minute,
-or when the planned fuel is aboard.
+or when the planned fuel is aboard. Once issued, a popup on the leg page
+asks the captain to accept it; it stays until someone does (no timeout),
+and only then is the loadsheet printed.
 
 ## Shared cockpit
 
@@ -168,7 +171,10 @@ shows it ("Waiting: a Trip from Flight Centre", who sent it and when).
 **Make it the active Trip** replaces the current Trip, as a new Trip does
 (a warning while a leg is loading or has cargo aboard, and a copy of the
 old one in saved/); **Discard it** empties the slot. A newer upload
-replaces the one waiting. Flight Centre can't make it active or control
+replaces the one waiting. It arrives as plans to load: legs simulated in
+Flight Centre are back to finished plans, with nothing loaded or logged,
+and made active it loads PSX when frankencargo is connected to it.
+Flight Centre can't make it active or control
 the loading: only frankencargo's own page does.
 
 The way there: Flight Centre sends the Trip to frankenpush (its portal

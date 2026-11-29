@@ -1143,7 +1143,7 @@
     if (want && el.parentNode !== slot) { homes[el.id || el.className] = {parent: el.parentNode, next: el.nextSibling}; slot.appendChild(el); }
     else if (!want && el.parentNode === slot) { var h0 = homes[el.id || el.className]; if (h0) h0.parent.insertBefore(el, h0.next); }
   }
-  var ASK_SAFE = {fix: "Ask the ground crew to fix them all", accept: "Accept the loadsheet for the captain"};
+  var ASK_SAFE = {fix: "Ask the ground crew to fix them all"};
   function renderDecisionModal(live) {
     var ask = live && live.ask, kind = ask ? ask.kind : (live && live.decision ? "decision" : null);
     var open = !!kind && !(kind === "decision" && !live.decision);

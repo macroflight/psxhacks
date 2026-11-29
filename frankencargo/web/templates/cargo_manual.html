@@ -98,8 +98,8 @@
       <li>If BACARS sets PSX's zero fuel weight when the flight is initialised, frankencargo puts it back to what it has
         loaded within a few seconds while the loading goes on.</li>
       <li>Fuel as usual. <b>Wait until loading is complete before you do the critical data</b> (take-off speeds, trim): a
-        pallet may not show up. Use the <b>loadsheet</b> frankencargo prints on PSX's printer as your final loadsheet,
-        and accept it on the page.</li>
+        pallet may not show up. Accept the <b>loadsheet</b> in its popup on the page once it checks out; frankencargo then
+        prints it on PSX's printer as your final loadsheet.</li>
       <li>Fly. At the destination, once parked with the parking brake set, the engines off and the beacon off, unloading
         starts by itself.</li>
     </ol>
@@ -309,16 +309,16 @@
         the ULD on the loader and those waiting beside the aircraft, in order.</li>
       <li>The Loading panel shows each door, the progress, ZFW and CG, the <b>estimated completion</b> (a UTC time at the
         current speed; hiccups move it) and the log, each line stamped with the real UTC time it happened.</li>
-      <li>When everything is aboard and secured, the doors close and the <b>loadsheet</b> goes to the crew's printer.</li>
+      <li>When everything is aboard and secured, the doors close; the <b>loadsheet</b> goes to the crew's printer once the captain has accepted it.</li>
       <li>The <b>LIR</b> then gets its <b>loading report (as loaded)</b>: when loading was complete, every deviation from the
         instruction (not loaded, left behind, offloaded, weights that differed, re-plans) and the crew's inspection --
         what the loading supervisor signs back to load control.</li>
       <li>The <b>final loadsheet</b> (the crew's document, built from that report and the fuel) is issued once the doors are
         closed and every inspection finding is fixed: dry operating weight, traffic load, ZFW and take-off weight against
         their maximums with their CGs and limits, the take-off trim PSX's FMC gives for that weight and CG (check TAKEOFF REF), the load per compartment,
-        last-minute changes, the NOTOC and special instructions. The captain presses <b>Accept loadsheet</b> once it
+        last-minute changes, the NOTOC and special instructions. A popup asks for it and stays until answered (no timeout). The captain presses <b>Accept loadsheet</b> once it
         checks out against the fuel, the flight plan and the NOTOC; who accepted it and when is kept. Offloading after
-        that makes a new edition, to be accepted again.</li>
+        that makes a new edition, to be accepted again. It's printed only once accepted.</li>
       <li><b>Abort loading</b> stops it (and clears its log); <b>New plan</b> during loading asks, then aborts it and starts
         a new plan. On the simulated aircraft the cargo comes off again; on a real sim PSX's weights stay as they are.</li>
     </ul>
@@ -555,7 +555,8 @@
       <h3>2026-11-29</h3>
       <ul>
         <li>The same popup with its 5-minute countdown asks about the cargo inspection's findings (then the ground crew is
-          asked to fix them) and the final loadsheet (then it's accepted for the captain).</li>
+          asked to fix them). The final loadsheet's popup has no countdown: it stays until the captain accepts it, and the
+          loadsheet is printed only then.</li>
         <li><b>A Trip from Flight Centre</b> can wait in frankencargo's standby slot: the Trip page shows it, and
           <b>Make it the active Trip</b> (or <b>Discard it</b>) is up to you -- Flight Centre can't start or control
           anything.</li>

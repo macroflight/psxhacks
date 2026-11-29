@@ -75,7 +75,8 @@ def _ask_view(top, st):
     if not ask:
         return None
     return {"kind": ask.get("kind"), "safe": ask.get("safe"),
-            "left_s": max(0, round(DECISION_TIMEOUT_S - (time.time() - ask["since"])))}
+            "left_s": None if ask.get("safe") is None else
+            max(0, round(DECISION_TIMEOUT_S - (time.time() - ask["since"])))}
 
 
 def safe_choice(dec):
@@ -575,6 +576,15 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
                 self.link.send(self._psx_msg(aircraft.for_plan(f["plan"]), f, st))
             self.trip.log(leg, "info",
                           f"LOADSHEET EDITION {sheet['edition']} ACCEPTED BY {by.upper()}")
+            # (Mats 2026-11-29) printed now that it's signed
+            ac = aircraft.for_plan(f["plan"])
+            tail = self.link.state.tail_number or self.trip.data["aircraft"]["tail"]
+            lines = loading.loadsheet(ac, f["plan"], f["result"], st, tail or "",
+                                      time.strftime("%H%MZ", time.gmtime()),
+                                      aircraft.unit_of(f["plan"], self.link.state))
+            self._print(list(lines) + [f"ACCEPTED BY {by.upper()} "
+                                       f"{time.strftime('%H%MZ', time.gmtime())}"],
+                        heading="LOADSHEET", kind="loadsheet")
             self.trip.note_changes(leg, by, [f"loadsheet accepted (edition {sheet['edition']})"])
             self.trip.changed(now=True)
 
@@ -746,7 +756,8 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
             return leg, top, ("inspection", "i|" + ",".join(open_), "fix")
         sheet = top.get("sheet") or {}
         if not top.get("unload") and loadsheet_issued(f, top) and not sheet.get("accepted_by"):
-            return leg, top, ("loadsheet", f"s|{sheet.get('edition', 1)}", "accept")
+            # (Mats 2026-11-29) no timeout: the popup stays until the captain acts on it
+            return leg, top, ("loadsheet", f"s|{sheet.get('edition', 1)}", None)
         return None
 
     def _ask_timeout(self):
@@ -937,8 +948,11 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
             self.live = None
         self.trip.changed(now=True)
 
-    def _issue_sheet(self, f, st, ac):
-        """Print the final loadsheet, with the fuel really on board when there's a figure."""
+    def _issue_sheet(self, f, st, ac):  # pylint: disable=unused-argument
+        """Issue the final loadsheet, with the fuel really on board when there's a figure.
+
+        (Mats 2026-11-29) It's printed once the captain has accepted it (accept_sheet), not now.
+        """
         st["sheet_printed"], st["sheet_wait"] = True, False
         loading.trace(st, "sheet_issued", fuel=(st.get("fuel") or {}).get("kg"))
         kg = (st.get("fuel") or {}).get("kg")
@@ -949,11 +963,7 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
             tanks = None if getattr(self.link, "simulated", False) else self.link.state.fuel_kg
             if tanks and sum(tanks.values()) > 0:
                 st["sheet_tanks"] = {t: round(v) for t, v in tanks.items()}
-        tail = self.link.state.tail_number or self.trip.data["aircraft"]["tail"]
-        self._print(loading.loadsheet(ac, f["plan"], f["result"], st, tail or "",
-                                      time.strftime("%H%MZ", time.gmtime()),
-                                      aircraft.unit_of(f["plan"], self.link.state)),
-                    heading="LOADSHEET", kind="loadsheet")
+        self.trip.log(f["leg"], "info", "FINAL LOADSHEET ISSUED: FOR THE CAPTAIN TO ACCEPT")
 
     def _fuel_tick(self, f, st, ac):
         """Follow the fuelling during and after loading; issue a held loadsheet once complete."""

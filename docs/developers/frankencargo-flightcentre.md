@@ -79,6 +79,14 @@ frankencargo, whether or not they own the sim. frankencargo keeps it in
 its standby slot until its crew makes it the active Trip or discards it.
 A newer upload replaces the one waiting.
 
+frankencargo takes the Trip as plans to load (`standby.fresh`): legs that
+are done (or loading) become finished plans again, and every leg's
+loading, log (`events`, `next_event`) and changes are cleared, as is the
+simulated aircraft (`virtual`). A Trip simulated to completion in Flight
+Centre can therefore be sent as it is. Made active, it loads PSX when
+frankencargo is connected to PSX (the simulated aircraft otherwise), like
+a new Trip.
+
 **1. Flight Centre to frankenpush** (portal message):
 `{"type": "cargo_trip_upload", "upload_id": "<unique>", "trip": {...},
 "by": "<user name>", "title": "<optional note>"}`.

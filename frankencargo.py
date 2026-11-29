@@ -376,7 +376,9 @@ class App:  # pylint: disable=too-many-instance-attributes,too-many-public-metho
         Return the kept copy's path, or None.
         """
         by = (self.slot.get() or {}).get("by") or "?"
-        kept = self.replace_trip(self.slot.trip(), force)
+        new = self.slot.trip()
+        new["simulated"] = self.new_trip_simulated()    # (PSX when connected, like a new Trip)
+        kept = self.replace_trip(new, force)
         self.slot.discard()
         logging.info("The standby Trip from %s is now the active Trip", by)
         return kept

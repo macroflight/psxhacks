@@ -1,5 +1,24 @@
 # frankencargo changelog
 
+## Unreleased
+
+- **Questions pop up**: when the ground crew asks something that holds up
+  the loading, or the cargo inspection finds something, a popup asks for
+  an answer. With no answer in 5 minutes the loadmaster takes the safe
+  one (never an abort; open findings go to the ground crew to fix).
+- **The final loadsheet pops up for the captain** and stays until it's
+  accepted; it's printed on PSX's printer only then.
+- **A Trip from Flight Centre**: Flight Centre can send a Trip to a sim
+  (through frankenpush). It waits on the Trip page until you make it the
+  active Trip or discard it; Flight Centre can't start or control a
+  loading.
+- A leaner leg page: one top bar with the leg switcher (click the leg),
+  Documents (LIR, loadsheet, unloading report), the speed list (with
+  Pause) and Settings (printer, notifications, teams, crew, cargo
+  problems); the status shows the latest loading message.
+- **Download debug log** on the Help page holds the whole Trip, what PSX
+  reports and frankencargo's own log, for bug reports.
+
 ## 0.2.0 (2026-11-29)
 
 - **A new Trip loads PSX** when frankencargo is connected to it (the
