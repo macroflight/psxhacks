@@ -1443,6 +1443,12 @@ def _rehandle_way(ac, st, items, door, way):
     k1 = 0
     while k1 < len(q) and isinstance(q[k1], dict) and q[k1]["dir"] == "out":
         k1 += 1
+    # (psxhacks' campaign, seed 367) one in the way already due off later (offloaded itself, further back in the queue):
+    # it comes off now instead, with the others going out
+    late = [n for n in range(k1, len(q)) if isinstance(q[n], dict) and q[n]["dir"] == "out" and q[n]["id"] in way]
+    if late and k1:
+        q = d["queue"] = q[:k1] + [q[n] for n in late] + [x for n, x in enumerate(q) if n >= k1 and n not in late]
+        k1 += len(late)
     head_outs = [x["id"] for x in q[:k1]]
     if way and all(j in head_outs[1:] for j in way):
         # already coming off, but after the one they're in the way of: the outgoing ones re-ordered so each can come
@@ -1459,7 +1465,8 @@ def _rehandle_way(ac, st, items, door, way):
         d["queue"] = [jobs[j] for j in order] + rest
         return True
     pending = {x["id"] for x in q if isinstance(x, dict)} | ({d["job"]["id"]} if d["job"] else set())
-    if not all(j in st["aboard"] and j not in pending and door in items[j]["doors"] for j in way):
+    if not all(j in st["aboard"] and j not in pending and (door in items[j]["doors"] or not items[j]["doors"])
+               for j in way):
         return False
     order = _way_out_order(ac, items, door, way, lambda j: len(sequence.path(ac, items[j], door)))
     k2 = k1

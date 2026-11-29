@@ -1159,6 +1159,21 @@ class TestMovingCountsInTheWay(unittest.TestCase):
         self.assertEqual(loading._in_the_way(AC, st, items, "P01-2", "side"), ["PIPE1"])
 
 
+    def test_one_in_the_way_due_off_later_comes_off_now(self):
+        # (psxhacks' campaign, seed 367) [P10 out, P01 out final, P10 in, P11 out final]: P11 at A1 is in the way of P10
+        # at A2 by the nose door -- it comes off first instead of last
+        items = {"P10": {"cells": [("main", 1, "L"), ("main", 1, "R")], "doors": ["nose"]},
+                 "P11": {"cells": [("main", 0, "L"), ("main", 0, "R")], "doors": []},
+                 "P01": {"cells": [("main", 5, "L")], "doors": ["nose"]}}
+        st = {"aboard": {"P10": True, "P11": True, "P01": True},
+              "doors": {"nose": {"queue": [{"id": "P10", "dir": "out"}, {"id": "P01", "dir": "out", "final": True},
+                                           {"id": "P10", "dir": "in"}, {"id": "P11", "dir": "out", "final": True}],
+                                 "job": None}}}
+        self.assertTrue(loading._rehandle_way(AC, st, items, "nose", ["P11"]))
+        q = st["doors"]["nose"]["queue"]
+        self.assertEqual(q[0], {"id": "P11", "dir": "out", "final": True})
+        self.assertEqual([x["id"] for x in q if x["dir"] == "out"][:2], ["P11", "P10"])
+
 class TestItemsHaveDoors(unittest.TestCase):
     def test_items_carry_their_doors(self):
         # (psxhacks' campaign, crash 13) _rehandle_way read items[j]["doors"], which _items didn't have: KeyError
