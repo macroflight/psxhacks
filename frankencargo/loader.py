@@ -57,6 +57,34 @@ ACTIONS = DONE_OK + ("last", "leave", "takeoff", "accept", "decline", "fuel", "c
                      "fuel_back", "abort")
 
 
+# (Mats 2026-11-29) a question unanswered this long (real time) gets the safe choice, never an abort
+DECISION_TIMEOUT_S = 300
+CHOICE_WORDS = {"last": "LOAD IT LAST", "wait": "WAIT FOR IT", "leave": "LEAVE IT BEHIND",
+                "takeoff": "TAKE IT OFF", "accept": "ACCEPT THEM", "decline": "DECLINE THEM",
+                "continue": "CONTINUE WITH THE NEW FUEL", "fuel_back": "THE OLD PLANNED FUEL BACK"}
+# the safe choice per question: what changes least and risks nothing (an extra pallet declined,
+# a ULD too heavy for its place left behind or taken off, a late one loaded last or waited for)
+SAFE_ORDER = {"delayed": ("last", "wait", "leave"), "stuck": ("leave", "wait"),
+              "heavy": ("takeoff",), "overweight": ("leave",), "extra": ("decline",),
+              "fuel": ("continue", "fuel_back"), "no_show": ("wait", "leave")}
+
+
+def _decision_left(st):
+    """Return the seconds until the pending question gets its safe choice, or None."""
+    if not (st.get("decision") and st.get("decision_since")):
+        return None
+    return max(0, round(DECISION_TIMEOUT_S - (time.time() - st["decision_since"])))
+
+
+def safe_choice(dec):
+    """Return the safe answer to the ground crew's question dec (never "abort"), or None."""
+    opts = [o for o in dec.get("options", []) if o not in ("abort", "offload")]
+    for o in SAFE_ORDER.get(dec.get("kind"), ()):
+        if o in opts:
+            return o
+    return opts[0] if opts else None
+
+
 class LoaderError(Exception):
     """An action that can't be done now (the text says why; the page shows it)."""
 
@@ -679,6 +707,40 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         stamps = [now] * pre + [now - (st["t"] - t) / max(1, st["speed"])
                                 for t in st.get("_ev_times") or []]
         self._handle(live, ev, stamps)
+        if why is None:
+            self._decision_timeout(live, f, ac)
+        elif st.get("decision_since"):
+            st["decision_since"] = time.time()      # (paused: the 5 minutes start again after it)
+
+    def _decision_timeout(self, live, f, ac):
+        """Give an unanswered question its safe choice after DECISION_TIMEOUT_S (never an abort).
+
+        (Mats 2026-11-29) Real time, at any speed, so the loading doesn't wait for ever.
+        """
+        st = live["st"]
+        dec = st.get("decision")
+        if not dec:
+            st.pop("decision_key", None)
+            st.pop("decision_since", None)
+            return
+        key = f"{dec.get('kind')}|{dec.get('id')}|{dec.get('text')}"
+        if st.get("decision_key") != key:
+            st["decision_key"], st["decision_since"] = key, time.time()
+            return
+        if time.time() - st["decision_since"] < DECISION_TIMEOUT_S:
+            return
+        choice = safe_choice(dec)
+        st.pop("decision_key", None)
+        st.pop("decision_since", None)
+        if choice is None:
+            return
+        what = CHOICE_WORDS.get(choice, choice.upper())
+        what += f" ({dec['id']})" if dec.get("id") else ""
+        mins = DECISION_TIMEOUT_S // 60
+        ev = [("info", f"NO ANSWER FOR {mins} MINUTES: THE LOADMASTER CHOSE {what}")]
+        ev += loading.decide(ac, f["plan"], f["result"], st, choice, live["rng"], None)
+        self.trip.note_changes(live["leg"], "LOADMASTER", [f"no answer in time: {choice}"])
+        self._handle(live, ev)
 
     def _handle(self, live, ev,  # pylint: disable=too-many-branches,too-many-statements
                 stamps=None):
@@ -1027,6 +1089,8 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         return {"leg": live["leg"], "phase": st["phase"], "t": round(st["t"]),
                 "speed": st["speed"],
                 "decision": st["decision"], "hold": st.get("hold"),
+                "decision_left_s": _decision_left(st),
+                "decision_safe": safe_choice(st["decision"]) if st.get("decision") else None,
                 "doors": {d: {"state": x["state"], "loader": x["loader"],
                               "broken_s": _wall(max(0, x["broken"]["until"] - st["t"]), st)
                               if x.get("broken") else None,

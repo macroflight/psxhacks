@@ -293,3 +293,26 @@ table.cg-loads, table.cg-order { width: 100%; border-collapse: collapse; font-si
 .cg-top .cg-swarn { font-size: 13px; }
 .cg-top .cg-hdrtools { flex-wrap: wrap; }
 .cg-top button.cg-quiet { background: transparent !important; color: #ffd7d3 !important; border-color: #e0a29c !important; }
+/* (Mats 2026-11-29) the ground crew's question: a popup to answer first */
+.cg-decmodal { z-index: 60; background: rgba(20, 40, 61, .55); }
+.cg-decbox { width: 640px; border-top-color: #b3261e; }
+.cg-decbox .cg-decision { display: block; background: none; border: 0; padding: 0; font-size: 15px; font-weight: 600; }
+.cg-decbox .cg-decision > div { margin-bottom: 12px; }
+.cg-decbox .cg-decision button { margin: 0 8px 8px 0; font-size: 14px; padding: 6px 14px; }
+.cg-decbox .cg-offload { margin-top: 8px; }
+.cg-decbox .cg-offload select { width: 100%; }
+.cg-deccount { margin: 10px 0 0; font-size: 13px; color: #6b5b1e; }
+/* (Mats 2026-11-29) the status fills the bar's free space on one line: as much of the newest message as fits */
+.cg-top { flex-wrap: nowrap; }
+.cg-top .cg-pill { flex: 1 1 0; min-width: 160px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cg-top .cg-hdrtools { flex: 0 0 auto; flex-wrap: nowrap; }
+.cg-top h1 { white-space: nowrap; }
+@media (max-width: 1300px) { .cg-top { flex-wrap: wrap; } .cg-top .cg-pill { flex-basis: 100%; order: 9; } }
+.cg-docbox .cg-docbtn { display: block; margin: 8px 0; padding: 8px 12px; font-size: 14px; text-align: left; }
+.cg-legbtn { background: none !important; border: 0 !important; color: #fff !important; font: inherit !important;
+  font-size: 18px !important; padding: 0 !important; cursor: pointer; }
+.cg-legbtn:hover { text-decoration: underline; }
+.cg-legbox .cg-legitem { display: block; padding: 8px 10px; border: 1px solid #c9d3dc; margin: 6px 0; border-radius: 3px;
+  color: #14283d; text-decoration: none; }
+.cg-legbox .cg-legitem.cur { background: #e8eef4; font-weight: 700; }
+.cg-plantrip { white-space: nowrap; }

@@ -690,6 +690,7 @@
     var lir = $("b-lir");
     lir.hidden = !(r.ok && S.plan_id);
     lir.href = CFG.base + "/lir/" + S.plan_id;
+    $("b-docs").hidden = ["b-lir", "b-sheet", "b-unrep"].every(function (id) { return $(id).hidden; });
 
     $("b-new").disabled = !S.sim.usable;
     $("b-go").hidden = CFG.mode === "template" || S.status !== "finished";
@@ -730,6 +731,8 @@
       why.textContent = "No safe unloading order as it stands: the ground crew is arranging " +
         (sup.kind === "jack" ? "a nose gear jack under the nose axle" : "a temporary nose wheel tiedown") +
         " first (about " + Math.max(1, Math.round((sup.left_s || 0) / 60)) + " min more); unloading then goes on.";
+    // (Mats 2026-11-29) while loading or unloading: the newest message, as much as fits
+    if (S.live && S.live.phase !== "done" && lastLine && !S.sim.why) why.textContent = lastLine;
     var paused = S.live && S.live.paused_why && S.live.phase !== "done" && !S.sim.why;
     if (paused)                         // (psxhacks, Mats: the full page said only "Loading in progress")
       why.textContent = S.live.paused_why +         // (the status word already says LOADING · PAUSED)
@@ -737,7 +740,7 @@
                                                          : " -- ground power or the APU on in PSX.") : ".");
     if (S.live && S.live.hold && S.live.phase !== "done" && !S.sim.why)
       why.textContent = (ul ? "Unloading" : "Loading") + " paused by " + (S.live.hold.by || "?") +
-        ": the ground crew finishes what's under way, then waits. Press Resume to carry on.";
+        ": the ground crew finishes what's under way, then waits. Choose a speed to carry on.";
     why.className = "cg-why" + (S.sim.why || paused ? " bad" : "");
     if (S.status === "loading" || S.status === "done") {
       $("cg-statusword").textContent = S.status.toUpperCase() + (paused ? " · PAUSED" : "");
@@ -1128,6 +1131,39 @@
   function worthToast(e) {
     return TOAST_KINDS[e.kind] || /^(UNLOADING STARTED|LOADING STARTED|GROUND CREW CLEARED|AIRBORNE|LANDED|LOADER|REPLACEMENT|ALL DOORS|.*COMPLETE)/.test(e.text);
   }
+  var DEC_LABELS = {wait: "Wait for it", last: "Load it last (re-plan)", leave: "Leave it behind", takeoff: "Take it off again",
+                    accept: "Accept them", decline: "Decline", continue: "Continue with the new fuel",
+                    fuel_back: "Change the fuel back", offload: "Offload selected", abort: "Abort loading"};
+  // (Mats 2026-11-29) the question as a popup that must be answered; the countdown to the safe choice
+  var decDeadline = null, decSafe = null, offHome = null;
+  function renderDecisionModal(live) {
+    var open = !!(live && live.decision);
+    if (!CFG.monitor) {
+      $("cg-decmodal").hidden = !open;
+      // the offload list comes into the popup while "offload" is one of the answers
+      var off = document.querySelector(".cg-offload");
+      var wantOff = open && live.decision.options.indexOf("offload") >= 0;
+      if (off && wantOff && off.parentNode !== $("cg-offslot")) {
+        offHome = {parent: off.parentNode, next: off.nextSibling};
+        $("cg-offslot").appendChild(off);
+      } else if (off && !wantOff && offHome && off.parentNode === $("cg-offslot")) {
+        offHome.parent.insertBefore(off, offHome.next);
+      }
+    }
+    decDeadline = open && live.decision_left_s != null ? Date.now() + live.decision_left_s * 1000 : null;
+    decSafe = open ? live.decision_safe : null;
+    tickDecision();
+  }
+  function tickDecision() {
+    var el = $("cg-deccount");
+    if (!el) return;
+    if (decDeadline == null || !decSafe) { el.textContent = ""; return; }
+    var s = Math.max(0, Math.round((decDeadline - Date.now()) / 1000));
+    el.textContent = "No answer in " + Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2) +
+      ": the loadmaster chooses \u201c" + (DEC_LABELS[decSafe] || decSafe) + "\u201d (never an abort).";
+  }
+  setInterval(tickDecision, 1000);
+
   function renderMonitor(live) {
     var a = S.arrival || {}, ph;
     if (live && !(live.phase === "done" && !live.unload && !live.inspection)) {
@@ -1157,10 +1193,12 @@
     m.hidden = !(live && live.decision);
   }
 
+  var lastLine = "";        // (Mats 2026-11-29) the newest loading message, for the top bar's status
   function gotEvents(evs) {
     var log = $("cg-log"), news = [];
     evs.forEach(function (e) {
       lastEvent = Math.max(lastEvent, e.id);
+      if (e.id >= lastEvent) lastLine = new Date(e.t * 1000).toISOString().substr(11, 8) + "Z " + e.text;
       var t = new Date(e.t * 1000).toISOString().substr(11, 8);
       var li = h("li", {"class": e.kind + (worthNotice(e) ? " notice" : "")}, t + "Z " + e.text);   // (Mats: highlighted)
       log.insertBefore(li, log.firstChild);
@@ -1168,6 +1206,7 @@
       if (monPrimed && worthNotice(e)) news.push(e.text);
     });
     notify(news);
+    if (evs.length) renderWhy();
     monPrimed = true;
     while (log.children.length > 400) log.removeChild(log.lastChild);
   }
@@ -1197,9 +1236,9 @@
     $("b-abort").hidden = !(st === "loading" || (live && live.unload && live.phase !== "done"));
     // (Mats) Pause / Resume: no new ULD starts while paused, what's under way finishes
     var holdable = live && live.phase !== "done" && live.phase !== "aborted" && (st === "loading" || live.unload);
-    $("b-hold").hidden = !holdable || !!S.sim.readonly;
-    $("b-hold").textContent = (live && live.hold ? "Resume " : "Pause ") + (live && live.unload ? "unloading" : "loading");
-    $("b-hold").className = live && live.hold ? "cg-go" : "";
+    // (Mats 2026-11-29) Pause is one of the speeds: choosing a speed again resumes
+    var po = $("l-speed").querySelector('option[value="pause"]');
+    if (po) po.disabled = !holdable || !!S.sim.readonly;
     $("b-abort").textContent = live && live.unload ? "Abort unloading" : "Abort loading";
     $("b-abort").disabled = !S.sim.usable;
     // (Mats) a tail tip on demand, for any aircraft, while loading or unloading is going on
@@ -1217,14 +1256,12 @@
     } else { psx.className = "cg-psx sim"; psx.textContent = "SIMULATED ONLY: frankenpush doesn't allow loading (its \"allow loading\" option is off), so PSX's weights and doors won't move."; }
     var dec = $("cg-decision");
     dec.hidden = !(live && live.decision);
+    renderDecisionModal(live);
     dec.innerHTML = "";
     if (live && live.decision) {
       dec.appendChild(h("div", {}, live.decision.text));
       live.decision.options.forEach(function (o) {
-        var b = h("button", {}, {wait: "Wait for it", last: "Load it last (re-plan)", leave: "Leave it behind", takeoff: "Take it off again",
-                                 accept: "Accept them", decline: "Decline",
-                                 continue: "Continue with the new fuel", fuel_back: "Change the fuel back",
-                                 offload: "Offload selected", abort: "Abort loading"}[o] || o);
+        var b = h("button", {}, DEC_LABELS[o] || o);
         b.addEventListener("click", function () {
           if (o === "abort" && !confirm("Abort the loading?")) return;
           if (o === "offload" && !offloadIds().length) {
@@ -1285,9 +1322,8 @@
           "THE CARGO INSPECTION" + (live.fuel && live.fuel.state === "fuelling" ? " AND FUELLING ARE" : " IS") :
           "FUELLING IS") + " COMPLETE";
       }
-      if (document.activeElement !== $("l-speed")) $("l-speed").value = String(live.speed);   // (not while choosing)
+      if (document.activeElement !== $("l-speed")) $("l-speed").value = live.hold ? "pause" : String(live.speed);   // (not while choosing)
       if (document.activeElement !== $("l-teams")) $("l-teams").value = String(live.teams);
-      if (document.activeElement !== $("l-auto")) $("l-auto").checked = !!live.auto;
       if (document.activeElement !== $("l-crew") && live.crew) $("l-crew").value = live.crew;
       if (document.activeElement !== $("l-trouble") && live.trouble) $("l-trouble").value = live.trouble;
       var sec = Object.keys(live.securing || {});
@@ -1309,7 +1345,6 @@
     drawPlan();
     $("l-speed").disabled = !S.sim.usable || (st !== "finished" && st !== "loading" && st !== "done");
     $("l-teams").disabled = $("l-speed").disabled;
-    $("l-auto").disabled = !S.sim.usable || (st !== "finished" && st !== "loading");
     $("l-crew").disabled = $("l-trouble").disabled = !S.sim.usable || (st !== "finished" && st !== "loading" && st !== "done");
     renderInspection(live);
     renderArrival(live);
@@ -1334,8 +1369,7 @@
     box.hidden = CFG.mode === "template" || S.status !== "done" || !a || (unloading && live.phase !== "done");
     $("b-unrep").hidden = !(live && live.unload);
     $("b-unrep").href = CFG.base + "/unload/" + S.plan_id;
-    $("b-log").hidden = CFG.mode === "template" || !(S.status === "loading" || S.status === "done");
-    $("b-log").href = CFG.base + "/log/" + S.plan_id;
+    $("b-docs").hidden = ["b-lir", "b-sheet", "b-unrep"].every(function (id) { return $(id).hidden; });
     if (box.hidden) return;
     var text = {origin: "at the origin -- unloading starts by itself after the flight, once parked at the destination " +
                         "(parking brake on, all engines off, beacon off).",
@@ -1395,13 +1429,12 @@
   function loadAct(action, ids) {
     var body = {action: action, version: S.version};
     if (ids) body.ids = ids;
-    if (action === "start" || action === "speed") body.speed = Number($("l-speed").value);
-    if (action === "already_loaded") body.speed = Number($("l-speed").value);
+    if (action === "start" || action === "speed") body.speed = Number($("l-speed").value) || 1;
+    if (action === "already_loaded") body.speed = Number($("l-speed").value) || 1;
     if (action === "start" || action === "already_loaded" || action === "teams") body.teams = Number($("l-teams").value);
-    if (action === "start") { body.auto = $("l-auto").checked; body.crew = $("l-crew").value; body.trouble = $("l-trouble").value; }
+    if (action === "start") { body.crew = $("l-crew").value; body.trouble = $("l-trouble").value; }
     if (action === "crew") body.ids = [$("l-crew").value];
     if (action === "trouble") body.ids = [$("l-trouble").value];
-    if (action === "auto") body.on = $("l-auto").checked;
     return request("POST", "/loading", body).then(function (resp) { msg(""); apply(resp, true); reload(false); })
       .catch(failed);
   }
@@ -1486,6 +1519,28 @@
     $("cg-uldx").addEventListener("click", closeUld);
     $("cg-uld").addEventListener("click", function (ev) { if (ev.target === $("cg-uld")) closeUld(); });
     document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && uldOpen) closeUld(); });
+    // (Mats 2026-11-29) the leg title opens the Trip's legs, to switch to another one
+    var closeLegs = function () { $("cg-legs").hidden = true; };
+    $("b-legs").addEventListener("click", function () {
+      var list = $("cg-leglist");
+      list.innerHTML = "";
+      (CFG.legs || []).forEach(function (l) {
+        var a = h("a", {href: "/leg/" + l.leg, "class": "cg-legitem" + (l.leg === CFG.flight_id ? " cur" : "")},
+                  "Leg " + l.leg + ": " + l.route.replace("-", " - ") + (l.callsign ? " · " + l.callsign : "") +
+                  " · " + ({draft: "planning", finished: "plan finished", loading: "loading", done: "loaded"}[l.status] || l.status));
+        list.appendChild(a);
+      });
+      $("cg-legs").hidden = false;
+    });
+    $("cg-legsx").addEventListener("click", closeLegs);
+    $("cg-legs").addEventListener("click", function (ev) { if (ev.target === $("cg-legs")) closeLegs(); });
+    document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") closeLegs(); });
+    // (Mats 2026-11-29) the Documents popup: the LIR, loadsheet and unloading report that exist
+    var closeDocs = function () { $("cg-docs").hidden = true; };
+    $("b-docs").addEventListener("click", function () { $("cg-docs").hidden = false; });
+    $("cg-docsx").addEventListener("click", closeDocs);
+    $("cg-docs").addEventListener("click", function (ev) { if (ev.target === $("cg-docs") || ev.target.tagName === "A") closeDocs(); });
+    document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") closeDocs(); });
     // (Mats 2026-11-29) the Settings popup: printer, notifications, the ground crew and the cargo's trouble
     if ($("b-settings")) {
       var closeSet = function () { $("cg-settings").hidden = true; };
@@ -1603,13 +1658,18 @@
     $("b-go").addEventListener("click", function () { $("b-start").click(); });
     // loading, the simulated aircraft
     var sp = $("l-speed");
+    sp.appendChild(h("option", {value: "pause"}, "Pause"));
     (CFG.speeds || [1]).forEach(function (v) { sp.appendChild(h("option", {value: v}, v === 1 ? "Real time" : "x" + v)); });
-    sp.addEventListener("change", function () { if (S.status === "loading" || S.status === "done") loadAct("speed"); });
+    sp.value = "1";
+    sp.addEventListener("change", function () {
+      if (sp.value === "pause") { loadAct("hold"); return; }
+      if (S.live && S.live.hold) { loadAct("resume").then(function () { loadAct("speed"); }); return; }
+      if (S.status === "loading" || S.status === "done") loadAct("speed");
+    });
     var tm = $("l-teams");
     (CFG.teams || [2]).forEach(function (v) { tm.appendChild(h("option", {value: v}, String(v))); });
     tm.value = "2";
     tm.addEventListener("change", function () { if (S.status === "loading" || S.status === "done") loadAct("teams"); });
-    $("l-auto").addEventListener("change", function () { if (S.status === "loading") loadAct("auto"); });
     ["crew", "trouble"].forEach(function (k) {
       $("l-" + k).addEventListener("change", function () { if (S.status === "loading" || S.status === "done") loadAct(k); });
     });
@@ -1632,7 +1692,6 @@
     });
     $("b-inspect").addEventListener("click", function () { loadAct("inspect"); });
     $("b-fixall").addEventListener("click", function () { loadAct("fix"); });
-    $("b-hold").addEventListener("click", function () { loadAct(S.live && S.live.hold ? "resume" : "hold"); });
     $("b-abort").addEventListener("click", function () {
       if (S.live && S.live.unload) { if (confirm("Abort the unloading? What's still aboard stays aboard.")) loadAct("unload_abort"); return; }
       if (confirm("Abort the loading?" + (CFG.mode === "virtual" ? " The simulated aircraft is emptied again." :
@@ -1672,10 +1731,12 @@
     $("v-aftcg").addEventListener("click", function () {
       if (confirm("Simulate an aft-CG event? An unlocked pallet rolls aft and the aircraft sits on its tail.")) vAct("aft_cg");
     });
+    if (!CFG.monitor) $("cg-decslot").appendChild($("cg-decision"));    // (the question's popup)
     if (CFG.monitor) {
       // the page's own live elements, moved into the monitor's strip and dialog (so they keep working as they are)
       ["cg-progress", "cg-weights", "cg-arrival", "cg-inspect", "cg-doors"].forEach(function (id) { $("mon-strip").appendChild($(id)); });
       $("mon-dialog-body").appendChild($("cg-decision"));
+      $("mon-dialog-body").appendChild($("cg-deccount"));
       setInterval(function () { $("mon-clock").textContent = new Date().toISOString().substr(11, 8) + "Z"; }, 1000);
       // keep an iPad's screen on while it's watched (Safari 16.4+; asked again when the page comes back)
       var lock = function () { if (navigator.wakeLock && !document.hidden) navigator.wakeLock.request("screen").catch(function () {}); };

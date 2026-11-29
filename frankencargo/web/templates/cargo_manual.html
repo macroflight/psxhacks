@@ -22,6 +22,8 @@
     <p><a href="{{ path_prefix }}/trip">&larr; Trip</a> · <a href="{{ path_prefix }}/technical">Technical data</a></p>
     <h1>📦 frankencargo manual</h1>
     {% if role_text %}<p class="cm-version">This is {{ role_text }}.</p>{% endif %}
+    {% if logs %}<p class="cm-version"><b>Download debug log</b> (everything about a leg's loading and unloading, for a
+      bug report):{% for l in logs %} <a href="{{ path_prefix }}{{ l.url }}">leg {{ l.leg }} {{ l.route }}</a>{% if not loop.last %} ·{% endif %}{% endfor %}</p>{% endif %}
     <p class="proto"><b>Under development.</b> Planning, loading, unloading, the simulated aircraft, PSX and the shared
       cockpit work. frankencargo is Flight Centre's Cargo as a psxhacks addon: it talks to PSX itself, so PSX's weights,
       CG, doors and printer follow the loading without frankenpush or Flight Centre. <b>Flight simulation only:</b>
@@ -91,8 +93,8 @@
       <li>Press <b>Finish plan</b>.</li>
       <li>In PSX, have ground power (EXT PWR <b>AVAIL</b>) or the APU running: the doors and the cargo handling system need
         it. Use a manual turnaround: an automatic one opens and closes the doors itself.</li>
-      <li>Press <b>Clear ground crew to load</b>. Going to make some food? Tick <b>Loadmaster decides</b> and he answers
-        the ground crew's questions himself.</li>
+      <li>Press <b>Clear ground crew to load</b>. Going to make some food? A question nobody answers within 5 minutes
+        gets the loadmaster's safe answer (never an abort), so the loading goes on.</li>
       <li>If BACARS sets PSX's zero fuel weight when the flight is initialised, frankencargo puts it back to what it has
         loaded within a few seconds while the loading goes on.</li>
       <li>Fuel as usual. <b>Wait until loading is complete before you do the critical data</b> (take-off speeds, trim): a
@@ -107,9 +109,11 @@
       <li><b>The Trip</b> (<a href="{{ path_prefix }}/trip">/trip</a>): the route, the aircraft, the legs with their
         status and payload, <b>Save the Trip to a file</b>, <b>Load a Trip from a file</b> and <b>New Trip</b>.</li>
       <li><b>A leg's page</b> (<code>/leg/1</code>, <code>/leg/2</code> ...): its plan, the floor plan, the loading, the
-        changes. The floor plan uses the page's whole width. The <b>top bar</b> has the leg, what's going on (in the status
-        box), how many problems and warnings there are (hover for them) and the buttons: Finish plan, Clear ground crew
-        to load, LIR, Loadsheet, Pause, Abort, Speed, Download log, Settings, Monitor view and Help. While loading, the CG on the ground and
+        changes. The floor plan uses the page's whole width. The <b>top bar</b> has <b>Plan trip</b> (the Trip page), the leg
+        (click it to switch to another leg of the Trip), what's going on (in the status box: while loading, the newest
+        message), how many problems and warnings there are (hover for them) and the buttons: Finish plan, Clear ground
+        crew to load, Documents (LIR, loadsheet, unloading report), Abort, Speed (with Pause), Settings, Monitor view and
+        Help. While loading, the CG on the ground and
         the gross weight, ZFW and fuel now are shown above the main deck. Below: the <b>Loading</b> panel on the left; on
         the right <b>Result</b> -- the aircraft as it will be once everything in the plan is loaded (weights, CGs,
         temperatures, what comes off at each stop), not the loading so far -- then <b>Flight data</b> and <b>Aircraft</b>. <b>Click a ULD</b> on the floor plan for its card: where it is now (planned, on the ramp waiting
@@ -288,9 +292,9 @@
 
     <h2 id="loading">Loading</h2>
     <ul>
-      <li><b>Pause loading</b> (in the top bar, also for unloading): the ground crew finishes
-        whatever is already moving or being strapped down and then waits; no new ULD is started, the doors stay open.
-        <b>Resume</b> carries on. Everyone looking at the page sees who paused it, and the printer says so.</li>
+      <li><b>Pause</b> (the first choice in the <b>Speed</b> list in the top bar, also for unloading): the ground crew
+        finishes whatever is already moving or being strapped down and then waits; no new ULD is started, the doors stay
+        open. Choosing a speed again carries on. Everyone looking at the page sees who paused it, and the printer says so.</li>
       <li><b>Clear ground crew to load</b> (in the Loading panel, once the plan is finished) starts it -- the explicit
         signal to the ground crew. Pick the <b>Speed</b> first if you like (in the top bar: real time, or ×2 to ×60), and the
         <b>Tie-down teams</b> on the main deck (in <b>Settings</b> in the top bar: 1-4; more teams lash more loads at
@@ -338,7 +342,7 @@
       rolls in, the loader brings the next up and holds it at the door (the ramp says ON THE LOADER, and the loader line
       LOADER UP WITH ..., WAITING); it goes in as soon as the one before is in position -- only one ULD moves inside
       through a door at a time.</p>
-    <p><b>Download log</b> (in the top bar, during and after a loading) saves everything about it as one file --
+    <p><b>Download debug log</b> (at the top of this Help page, for every leg that has been loaded) saves everything about it as one file --
       the plan, the positions, the doors, queues and jobs, every event and change, the frankencargo version, and a trace
       of every decision with the numbers behind it (each ULD started with its door and times, what held a door up and
       why, staging and re-sequencing, hiccups, questions and answers, weights and CG after each ULD, what was sent to
@@ -365,11 +369,12 @@
       loaded, an LMC), <b>Offload selected</b> (choose the ULDs to take off in the offload list under the door cards
       first) or <b>Abort loading</b>.</p>
     <p>While a question waits for an answer, only new ULDs wait: what's under way -- a ULD on the move, tie-down teams
-      strapping down, doors, a loader repair, a late ULD on its way -- goes on. <b>Loadmaster decides</b> (next to the
-      speed and tie-down teams, before or during loading) has the loadmaster answer every question himself, never with
-      an abort: a delayed ULD is loaded last if a re-plan allows, else waited for if it's due within half an hour, else
-      left behind; a ULD the load can't do without is waited for; one that can't go on safely is left behind. The log
-      says what he decided. Offloading several ULDs at once takes whatever is in their way off -- and back in -- only
+      strapping down, doors, a loader repair, a late ULD on its way -- goes on. The question comes up as a <b>popup</b> that
+      must be answered before anything else on the page; it counts down from <b>5 minutes</b>, and if nobody answers by
+      then the loadmaster takes the safe choice, never an abort: a delayed ULD is loaded last if a re-plan allows, else
+      waited for; one that can't go on safely, or is too heavy for its place, is left behind or taken off; extra pallets
+      are declined; a no-show is waited for. The popup says which choice that would be, and the log says what he
+      chose. If an answer is to offload something, the offload list is in the popup too. Offloading several ULDs at once takes whatever is in their way off -- and back in -- only
       once.</p>
     <ul>
       <li>A ULD <b>is delayed</b> (expected in a while): loading stops and the loadmaster decides -- <b>wait for it</b> (its
@@ -456,8 +461,7 @@
     <p>As soon as the last ULD is strapped down the crew starts walking the main deck by itself (5-10 minutes at the
       chosen speed). They may find a loose strap, a chain not tensioned, a missing chock, a lock not engaged -- likelier
       on lashed loads. <b>Ask ground crew to fix</b> (each, or all) calls the ground crew back; they fix them one after
-      another, and the floor plan shows them (⚒) at the ULD they're working on. With <b>Loadmaster decides</b> on,
-      everything found is sent to be fixed at once. <b>Crew: inspect again</b> has them look again afterwards. The
+      another, and the floor plan shows them (⚒) at the ULD they're working on.  <b>Crew: inspect again</b> has them look again afterwards. The
       results go to the printer.</p>
     <h3 id="fuelling">Fuelling and the loadsheet</h3>
     <p>frankencargo follows the fuel on board throughout (PSX's tanks, or the simulated aircraft's
@@ -550,6 +554,12 @@
     <div class="cl">
       <h3>2026-11-29</h3>
       <ul>
+        <li>The leg in the top bar opens a list of the Trip's legs to switch to; <b>Plan trip</b> goes to the Trip page;
+          <b>Download debug log</b> is on the Help page, its file named with the time.</li>
+        <li>The ground crew's questions are a popup to answer first, with a 5-minute countdown: then the loadmaster takes
+          the safe choice (never an abort). This replaces "Loadmaster decides". Pause is now the first choice in the
+          Speed list, and one <b>Documents</b> button in the top bar opens the LIR, loadsheet and unloading report. While
+          loading, the top bar's status shows the newest message.</li>
         <li>A tidier leg page: the speed, Pause/Resume, Download log and a new <b>Settings</b> popup (printer,
           notifications, tie-down teams, the team, cargo problems), the plan's status and its buttons (LIR,
           Loadsheet, Abort ...) are all in one top bar; the Loading panel sits beside the

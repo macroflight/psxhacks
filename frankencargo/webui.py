@@ -268,6 +268,10 @@ class WebUI:  # pylint: disable=too-many-public-methods
                 "specials": {k: {"label": v[0], "load": v[1]}
                              for k, v in model.CONAIR_SPECIALS.items()},
                 "monitor": monitor, "page": base, "flight_id": leg,
+                "legs": [{"leg": f["leg"], "route": f["plan"].get("route") or "",
+                          "status": f["status"],
+                          "callsign": trip_mod.callsign_of(self.trip.data, f)}
+                         for f in self.trip.flights],
                 "airlines": trip_mod.airlines_for(self.trip.data),
                 "may_set_printer": not self.app.readonly(), "state": self.payload(leg)}
 
@@ -333,7 +337,11 @@ class WebUI:  # pylint: disable=too-many-public-methods
 
     async def manual(self, _request):
         """Serve the manual page."""
-        return self.render("cargo_manual.html", {"role_text": self.app.role_text()})
+        # (Mats 2026-11-29) the debug logs live here, one per leg that has been loaded
+        logs = [{"leg": f["leg"], "route": f["plan"].get("route") or "",
+                 "url": f"/leg/{f['leg']:d}/log/{f['leg']:d}"}
+                for f in self.trip.flights if f.get("loading")]
+        return self.render("cargo_manual.html", {"role_text": self.app.role_text(), "logs": logs})
 
     async def technical(self, _request):
         """Every limit and assumption the planner uses, with its source.
@@ -950,7 +958,8 @@ class WebUI:  # pylint: disable=too-many-public-methods
                 "loading": row.get("loading"),
                 "view": self.loader.live_view(row["id"]), "events": row["events"],
                 "changes": row["changes"]}
-        name = f"frankencargo-leg{row['id']:d}.json"
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        name = f"frankencargo-debug-{'-'.join(self.trip.route)}-leg{row['id']:d}-{stamp}.json"
         return web.Response(text=json.dumps(data, indent=1, default=str),
                             content_type="application/json",
                             headers={"Content-Disposition": f'attachment; filename="{name}"'})

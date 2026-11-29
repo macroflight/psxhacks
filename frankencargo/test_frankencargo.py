@@ -304,6 +304,47 @@ class TestUnloadingQuestions(unittest.TestCase):
             ld.act(1, "leave", "TEST")
 
 
+class TestQuestionTimeout(unittest.TestCase):
+    """A question nobody answers gets the safe choice after 5 minutes (Mats 2026-11-29)."""
+
+    def test_safe_choice_is_never_an_abort(self):
+        """The safe answer per kind of question; abort and offload never."""
+        sc = loader_mod.safe_choice
+        self.assertEqual(sc({"kind": "overweight", "options": ["leave", "abort"]}), "leave")
+        self.assertEqual(sc({"kind": "heavy", "options": ["takeoff", "abort"]}), "takeoff")
+        self.assertEqual(sc({"kind": "extra", "options": ["accept", "decline"]}), "decline")
+        self.assertEqual(sc({"kind": "delayed", "options": ["wait", "last", "leave", "abort"]}),
+                         "last")
+        self.assertEqual(sc({"kind": "stuck", "options": ["wait", "offload", "abort"]}), "wait")
+        self.assertIsNone(sc({"kind": "stuck", "options": ["offload", "abort"]}))
+
+    def test_timeout_takes_the_safe_choice(self):
+        """Counted from when the question is first seen; then decided and logged."""
+        t = trip_mod.Trip(trip_mod.new_trip("ESSA-EHAM"))
+        ld = loader_mod.Loader(t, links.VirtualLink())
+        f = planned(t, 1, [pmc(1)])
+        st = {"decision": {"kind": "overweight", "id": "P01", "text": "P01 WEIGHS ...",
+                           "options": ["leave", "abort"]}}
+        live = {"leg": 1, "st": st, "rng": random.Random(1)}
+        ac = aircraft.for_plan(f["plan"])
+        with mock.patch.object(loading, "decide", return_value=[]) as decide, \
+                mock.patch.object(ld, "_handle") as handle, \
+                mock.patch("time.time", return_value=1000.0):
+            ld._decision_timeout(live, f, ac)  # pylint: disable=protected-access
+            self.assertEqual(st["decision_since"], 1000.0)
+        with mock.patch.object(loading, "decide", return_value=[]) as decide, \
+                mock.patch.object(ld, "_handle") as handle, \
+                mock.patch("time.time", return_value=1000.0 + loader_mod.DECISION_TIMEOUT_S - 1):
+            ld._decision_timeout(live, f, ac)  # pylint: disable=protected-access
+            decide.assert_not_called()
+        with mock.patch.object(loading, "decide", return_value=[]) as decide, \
+                mock.patch.object(ld, "_handle") as handle, \
+                mock.patch("time.time", return_value=1000.0 + loader_mod.DECISION_TIMEOUT_S):
+            ld._decision_timeout(live, f, ac)  # pylint: disable=protected-access
+            self.assertEqual(decide.call_args[0][4], "leave")
+            self.assertIn("NO ANSWER FOR 5 MINUTES", handle.call_args[0][1][0][1])
+
+
 class TestHandOver(unittest.TestCase):
     """The hand-over after unloading at a stop."""
 
