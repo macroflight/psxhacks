@@ -56,7 +56,8 @@ class PsxLink:  # pylint: disable=too-many-instance-attributes
         self.writer = True              # this frankencargo writes (standalone or active)
         self.loop = None
         self.client = psx.Client()
-        self.client.logger = lambda msg: log.debug("psx: %s", msg)
+        self.client.logger = self._psx_log
+        self.failed_at = None           # when a failed connection attempt was last logged
         self.client.onConnect = self._on_connect
         self.client.onDisconnect = self._on_disconnect
         self.client.onPause = lambda: None
@@ -76,13 +77,27 @@ class PsxLink:  # pylint: disable=too-many-instance-attributes
 
     # -- connection ------------------------------------------------------------------------
 
+    def _psx_log(self, msg):
+        """psx.py's messages: debug, except failed connections (a warning every 5 minutes).
+
+        Silent retries left a frankencargo on the wrong port looking alive but never
+        connected (MACRO 2026-11-29).
+        """
+        log.debug("psx: %s", msg)
+        if msg.startswith("Oops") and (self.failed_at is None or time.time() - self.failed_at > 300):
+            self.failed_at = time.time()
+            log.warning("Can't connect to PSX at %s:%d (retrying every 10 s): is the "
+                        "frankenrouter running on that port?", self.host, self.port)
+
     async def run(self):
         """Connect (and reconnect) for ever."""
+        log.info("Connecting to PSX at %s:%d", self.host, self.port)
         self.loop = asyncio.get_running_loop()
         await self.client.connect(self.host, self.port)
 
     def _on_connect(self):
         log.info("Connected to PSX at %s:%d", self.host, self.port)
+        self.failed_at = None
         self.client.send("name", self.ident)
         # Ask our frankenrouter who it is (YOUAREON: its simulator_name, sent to us only).
         # A PSX main server ignores it.
