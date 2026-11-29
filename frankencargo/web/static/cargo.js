@@ -730,10 +730,19 @@
       why.textContent = "No safe unloading order as it stands: the ground crew is arranging " +
         (sup.kind === "jack" ? "a nose gear jack under the nose axle" : "a temporary nose wheel tiedown") +
         " first (about " + Math.max(1, Math.round((sup.left_s || 0) / 60)) + " min more); unloading then goes on.";
+    var paused = S.live && S.live.paused_why && S.live.phase !== "done" && !S.sim.why;
+    if (paused)                         // (psxhacks, Mats: the full page said only "Loading in progress")
+      why.textContent = (ul ? "Unloading" : "Loading") + " PAUSED: " + S.live.paused_why +
+        (/NO POWER/.test(S.live.paused_why) ? (S.virtual ? " -- plug in ground power or start the APU (Simulated aircraft, below)."
+                                                         : " -- ground power or the APU on in PSX.") : ".");
     if (S.live && S.live.hold && S.live.phase !== "done" && !S.sim.why)
       why.textContent = (ul ? "Unloading" : "Loading") + " paused by " + (S.live.hold.by || "?") +
         ": the ground crew finishes what's under way, then waits. Press Resume to carry on.";
-    why.className = "cg-why" + (S.sim.why ? " bad" : "");
+    why.className = "cg-why" + (S.sim.why || paused ? " bad" : "");
+    if (S.status === "loading" || S.status === "done") {
+      $("cg-status").textContent = S.status.toUpperCase() + (paused ? " · PAUSED" : "");
+      $("cg-status").className = "cg-pill " + (paused ? "bad" : "done");
+    }
     // (Mats) the warnings in brief in the status bar: problems, warnings, cautions (the Result lists them)
     var nP = (r.problems || []).length + Object.keys(r.unplaced || {}).length, nW = (r.warnings || []).length;
     var sw = $("cg-swarn");
