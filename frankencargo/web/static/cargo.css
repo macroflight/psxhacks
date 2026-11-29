@@ -281,3 +281,5 @@ table.cg-loads, table.cg-order { width: 100%; border-collapse: collapse; font-si
 .cg-setfield { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .cg-setfield select { font: inherit; font-size: 13px; max-width: 100%; }
 @media (max-width: 1000px) { .cg-loadcard, .cg-side { grid-column: auto; } }
+.cg-h2note { font-size: 11px; font-weight: 400; text-transform: none; letter-spacing: 0; color: #6b7c8f; margin-left: 6px; }
+.cg-resnote { margin: -4px 0 8px; font-size: 12px; }
