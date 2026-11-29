@@ -1,32 +1,26 @@
-# frankencargo: keeping in step with Flight Centre's Cargo
+# frankencargo and Flight Centre: who owns the cargo code
 
-frankencargo started as a copy of Flight Centre's Cargo (the psccfc repository).
-Until frankencargo is fully usable, Cargo may still change in Flight Centre,
-and every such change is carried over to frankencargo.
+frankencargo started as a copy of Flight Centre's Cargo (the psccfc
+repository) and was kept in step with it until 2026-11-29 (the last
+engine change taken over: psccfc 47e2efa).
 
-## Baseline
+Since 2026-11-29 the direction is reversed (Mats): Flight Centre's own
+Cargo is retired and **psxhacks owns the cargo code**:
 
-Everything below is in step with **psccfc 47e2efa** (2026-11-28).
+| What | Where |
+|---|---|
+| The engine | `frankencargo/engine/` |
+| The 747-400F data | `frankencargo/data/b744f.json` |
+| The Trip format | `frankencargo/trip.py` |
+| The engine's tests | `frankencargo/engine/tests/` (run by `make`) |
+| Design notes | [frankencargo-engine-notes.md](frankencargo-engine-notes.md), [frankencargo-trips-plan.md](frankencargo-trips-plan.md) |
 
-| Flight Centre (psccfc) | frankencargo | How |
-|---|---|---|
-| `psccfc/cargo/*.py` | `frankencargo/engine/*.py` | copied; only the imports changed |
-| `psccfc/data/b744f.json` | `frankencargo/data/b744f.json` | copied |
-| `tests/test_cargo_engine.py`, `tests/test_cargo_loading.py` | `frankencargo/engine/tests/` | copied, without the tests of Flight Centre's own code |
-| `psccfc/web/static/js/cargo.js`, `css/cargo.css`, `css/style.css` | `frankencargo/web/static/` | copied, then adapted (aircraft fields, texts) |
-| `psccfc/web/templates/cargo*.html` | `frankencargo/web/templates/` | copied, then adapted |
-| `psccfc/web/cargo_loader.py` | `frankencargo/loader.py` | ported (one aircraft, one Trip) |
-| `psccfc/web/routes_cargo.py` | `frankencargo/webui.py` | ported (the parts the page uses) |
+psxhacks does all the testing, including the fuzz campaign in
+`~/frankencargo-campaign` (re-run it when the engine changes).
 
-## Carrying a change over
-
-1. `git -C ~/psccfc log --oneline 47e2efa..HEAD -- psccfc/cargo psccfc/data/b744f.json
-   psccfc/web/cargo_loader.py psccfc/web/routes_cargo.py psccfc/web/static/js/cargo.js
-   psccfc/web/static/css/cargo.css psccfc/web/templates/cargo*.html tests/test_cargo_*.py`
-1. Engine and data: the diff with the paths and `from psccfc.cargo import` rewritten
-   applies as it is (`git apply`); new engine tests are added by hand.
-1. Page script, styles and templates: apply the diff; where it doesn't apply,
-   carry the change over by hand around frankencargo's adaptations.
-1. Loader and routes: carry the behaviour over into `loader.py` and `webui.py`
-   (Flight Centre's database, users, Airframes and many sims have no counterpart).
-1. `make`, then move the baseline above to the new commit.
+Flight Centre's new Cargo page uses a copy of the `frankencargo/`
+package, made by its deploy script from a local psxhacks checkout. It
+never edits that copy: changes are made here and reach Flight Centre
+with its next deploy. The contract (module, Trip format, standby
+protocol) is in
+[frankencargo-flightcentre.md](frankencargo-flightcentre.md).
