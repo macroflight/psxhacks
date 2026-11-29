@@ -907,6 +907,9 @@
       sel.value = want; sel.dataset.k = key;
     }
     var cur = list.filter(function (x) { return String(x.id) === want; })[0];
+    // (Mats 2026-11-29) which aircraft the floor plan shows, at its lower right
+    if ($("cg-acnote")) $("cg-acnote").textContent = !cur ? "No aircraft chosen" :
+      (String(cur.id) === "1" ? "Simulated B744F" : cur.name + " · " + (cur.tail || "no tail number"));
     var locked = S.status === "loading" && cur && cur.connected;
     sel.disabled = locked || !!f.completed_at || S.status === "aborted";
     sel.title = locked ? "Locked to " + cur.name + " while loading and it's connected" : "";
@@ -1483,6 +1486,14 @@
     $("cg-uldx").addEventListener("click", closeUld);
     $("cg-uld").addEventListener("click", function (ev) { if (ev.target === $("cg-uld")) closeUld(); });
     document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && uldOpen) closeUld(); });
+    // (Mats 2026-11-29) the Settings popup: printer, notifications, the ground crew and the cargo's trouble
+    if ($("b-settings")) {
+      var closeSet = function () { $("cg-settings").hidden = true; };
+      $("b-settings").addEventListener("click", function () { renderPrinter(); $("cg-settings").hidden = false; });
+      $("cg-setx").addEventListener("click", closeSet);
+      $("cg-settings").addEventListener("click", function (ev) { if (ev.target === $("cg-settings")) closeSet(); });
+      document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") closeSet(); });
+    }
     initNotify();
     var sel = $("p-name");
     Object.keys(CFG.presets).forEach(function (k) { sel.appendChild(h("option", {value: k}, CFG.presets[k])); });

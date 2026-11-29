@@ -289,8 +289,9 @@
         whatever is already moving or being strapped down and then waits; no new ULD is started, the doors stay open.
         <b>Resume</b> carries on. Everyone looking at the page sees who paused it, and the printer says so.</li>
       <li><b>Clear ground crew to load</b> (in the Loading panel, once the plan is finished) starts it -- the explicit
-        signal to the ground crew. Pick the <b>Speed</b> first if you like (real time, or ×2 to ×60), and the <b>Tie-down
-        teams</b> on the main deck (1-4; more teams lash more loads at once). Both can be changed while loading.</li>
+        signal to the ground crew. Pick the <b>Speed</b> first if you like (in the top bar: real time, or ×2 to ×60), and the
+        <b>Tie-down teams</b> on the main deck (in <b>Settings</b> in the top bar: 1-4; more teams lash more loads at
+        once). Both can be changed while loading.</li>
       <li>The doors this load needs open, the loaders drive up, and every door works through its own list at the same time.
         A ULD rolls in, and once it's in position the door is free for the next one while a tie-down team secures it (a
         plain ULD in the floor locks in a minute; vehicles, outsize, heavy and machinery take much longer). If every team is
@@ -334,7 +335,7 @@
       rolls in, the loader brings the next up and holds it at the door (the ramp says ON THE LOADER, and the loader line
       LOADER UP WITH ..., WAITING); it goes in as soon as the one before is in position -- only one ULD moves inside
       through a door at a time.</p>
-    <p><b>Download log</b> (in the Loading panel, during and after a loading) saves everything about it as one file --
+    <p><b>Download log</b> (in the top bar, during and after a loading) saves everything about it as one file --
       the plan, the positions, the doors, queues and jobs, every event and change, the frankencargo version, and a trace
       of every decision with the numbers behind it (each ULD started with its door and times, what held a door up and
       why, staging and re-sequencing, hiccups, questions and answers, weights and CG after each ULD, what was sent to
@@ -346,7 +347,7 @@
       plan, the LIR and the loadsheet include them) -- a late request means a late departure; or <b>Decline</b>. The
       loadmaster, when he decides, accepts unless something has to come off. How often follows "Cargo problems".</p>
     <h2 id="hiccups">Hiccups, decisions and offloading</h2>
-    <p>Two selectors next to the speed set how eventful a loading is (also changeable while it runs; they carry over to
+    <p>Two selectors in <b>Settings</b> (top bar) set how eventful a loading is (also changeable while it runs; they carry over to
       the unloading): <b>Team</b> -- the <b>CONAIR Trainee Loadmaster with ramp apprentices</b> (two and a half times the
       handling problems -- stuck pallets, loader breakdowns, jammed locks, damage, inspection findings -- and 20 % slower),
       the <b>Flight Loadmaster with ramp agents</b> (normal) or the <b>Senior Loadmaster with the A-team</b> (a third of
@@ -467,7 +468,7 @@
     <ul>
       <li><b>Printer:</b> loading started (who cleared it), pauses and why, LMCs, decisions, inspection results, the tail tip,
         and the final loadsheet (payload, ZFW and CG, fuel, take-off weight and CG, LMCs, NOTOC, what to offload first,
-        tiedown/strut to remove), on PSX's printer. <b>Aircraft printer</b> (below the Loading panel) chooses which kinds
+        tiedown/strut to remove), on PSX's printer. <b>Aircraft printer</b> (in <b>Settings</b> in the top bar) chooses which kinds
         of message are printed: progress (started, complete, paused, aborted), decisions, LMCs, the inspection, customs
         holds and damage, the loadsheet, the tail tip. Every kind is printed until switched off. The page always shows
         every message.</li>
@@ -546,6 +547,9 @@
     <div class="cl">
       <h3>2026-11-29</h3>
       <ul>
+        <li>A tidier leg page: the speed, Pause/Resume, Download log and a new <b>Settings</b> popup (printer,
+          notifications, tie-down teams, the team, cargo problems) are in the top bar; the Loading panel sits beside the
+          Result and Flight data; the floor plan says which aircraft it shows, and the door states are on it only.</li>
         <li>The loadsheet's take-off CG uses the fuel where PSX has it, tank by tank, when the loadsheet is issued with
           the fuel on board. Before, it assumed the usual fill order: with the reserve tanks already full, the TOW CG could
           come out up to about 2 % MAC forward of PSX's.</li>

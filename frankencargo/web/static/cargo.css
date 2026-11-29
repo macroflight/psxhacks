@@ -258,3 +258,26 @@ table.cg-loads, table.cg-order { width: 100%; border-collapse: collapse; font-si
 .cg-aircraft { grid-column: 1 / -1; font-size: 13px; color: #42536a; }
 .cg-pr-kind { display: block; margin: 3px 0; font-size: 14px; }
 .cg-printer p { margin: 4px 0; }
+
+/* (Mats 2026-11-29) the leg page's layout: speed, pause, log and settings in the top bar; the loading beside the
+   result and flight data; the aircraft shown under the floor plan; door states only on the floor plan */
+.cg-hdrtools { display: flex; align-items: center; gap: 10px; }
+.cg-hdrspeed { color: #b9cde2; font-size: 13px; }
+.cg-hdrspeed select { font: inherit; font-size: 13px; }
+.cg-top button, .cg-hdrbtn { background: transparent; color: #fff !important; border: 1px solid #b9cde2; padding: 6px 12px;
+  border-radius: 3px; font: inherit; font-size: 14px; cursor: pointer; text-decoration: none; }
+.cg-top button.cg-go { background: #2e7d32; border-color: #2e7d32; }
+.cg-top button:disabled { opacity: .5; cursor: default; }
+.cg-main { grid-auto-flow: row dense; }   /* (the loading card comes after the side card in the page) */
+.cg-loadcard { grid-column: 1; }
+.cg-side { grid-column: 2; }
+.cg-loadcard .cg-doors { display: none; }
+.cg-plancard { position: relative; }
+.cg-acnote { position: absolute; right: 18px; bottom: 44px; font-size: 12px; font-weight: 700; color: #42536a;
+  background: rgba(255, 255, 255, .85); padding: 2px 8px; border: 1px solid #c9d3dc; border-radius: 3px; }
+.cg-setbox { width: 620px; max-height: 88vh; overflow: auto; }
+.cg-setbox h3 { margin: 14px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #42536a; }
+.cg-setfields { display: grid; gap: 8px; }
+.cg-setfield { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.cg-setfield select { font: inherit; font-size: 13px; max-width: 100%; }
+@media (max-width: 1000px) { .cg-loadcard, .cg-side { grid-column: auto; } }

@@ -24,6 +24,12 @@
   <header class="cg-top">
     <div><a href="{{ path_prefix }}/trip">&larr; Trip</a> · <span id="cg-role" class="cg-hint">{{ role_text }}</span></div>
     <h1>📦 <span id="cg-title">{{ sim_name }}</span> <span>{{ "stored 747-400F load plan" if config.mode == "template" else "747-400F load planning" }}</span></h1>
+    {% if config.mode != "template" %}<span class="cg-hdrtools">
+      <label class="cg-hdrspeed" title="Time acceleration of the loading and unloading">Speed <select id="l-speed"></select></label>
+      <button id="b-hold" hidden>Pause loading</button>
+      <a id="b-log" class="cg-btn cg-hdrbtn" hidden title="Everything about this loading as one file -- send it with a bug report">Download log</a>
+      <button id="b-settings" class="cg-hdrbtn" title="Printer, notifications, ground crew and cargo problems">Settings</button>
+    </span>{% endif %}
     {% if config.mode != "template" %}<a class="cg-monlink" href="{{ config.page }}/monitor" title="A big floor plan for keeping an eye on loading or unloading, e.g. on an iPad in landscape">Monitor view</a>{% endif %}
     <a class="cg-help" href="{{ path_prefix }}/manual" target="_blank" title="frankencargo's manual (a new tab)">? Help</a>
     <div id="cg-status" class="cg-pill"></div>
@@ -42,28 +48,23 @@
           <a id="b-lir" class="cg-btn" target="_blank" hidden>LIR</a>
           <a id="b-sheet" class="cg-btn" target="_blank" hidden>Loadsheet</a>
           <a id="b-unrep" class="cg-btn" target="_blank" hidden>Unloading report</a>
-          <button id="b-hold" hidden>Pause loading</button>
           <button id="b-abort" class="cg-quiet" hidden>Abort loading</button>
         </span>
       </div>
       <div class="cg-hint cg-planhint" id="cg-hint">Nose left · RH above LH · click a load, then a position, to put it there</div>
       <div id="cg-plan" class="cg-plan"></div>
+      <div id="cg-acnote" class="cg-acnote"></div>
     </section>
 
-    <section class="cg-card">
+    <section class="cg-card cg-side">
       <h2>Result</h2>
       <div id="cg-result"></div>
       <div class="cg-actions">
-        <a id="b-log" class="cg-quiet cg-btn" hidden title="Everything about this loading as one file -- send it with a bug report">Download log</a>
         <button id="b-new" class="cg-quiet" hidden>New flight</button>
         <button id="b-copy" class="cg-quiet" hidden>Copy</button>
         <button id="b-delflight" class="cg-quiet cg-delbtn" hidden>Delete flight</button>
       </div>
       <p id="cg-by" class="cg-by"></p>
-  <div class="cg-proto cg-proto-small"><b>frankencargo.</b> The simulated aircraft stands in for PSX; with PSX chosen, PSX's weights, CG and doors follow the loading (the active frankencargo writes them).</div>
-    </section>
-
-    <section class="cg-card cg-side">
       <h2>Flight data</h2>
       <div class="cg-fields">
         <label id="l-sim" class="cg-simsel" title="Load the simulated aircraft or PSX: changed freely until loading starts, not while loading or with cargo aboard">Aircraft <select id="f-sim"></select></label>
@@ -91,20 +92,11 @@
       </div>
     </section>
 
-    <section class="cg-card cg-wide" id="cg-loadcard" hidden>
+    <section class="cg-card cg-loadcard" id="cg-loadcard" hidden>
       <div class="cg-bar">
         <h2>Loading</h2>
         <span class="cg-tools">
-          <label class="cg-speed">Speed <select id="l-speed"></select></label>
-          <label class="cg-speed" title="Teams lashing loads on the main deck while the next ULD comes in">Tie-down teams <select id="l-teams"></select></label>
-          <label class="cg-speed" title="The cargo handling team: how often handling goes wrong (stuck pallets, loader breakdowns, jammed locks, damage, inspection findings) and how quickly they work">Team <select id="l-crew">
-            <option value="rookie">CONAIR Trainee Loadmaster with ramp apprentices</option>
-            <option value="normal" selected>CONAIR Flight Loadmaster with ramp agents</option>
-            <option value="experienced">CONAIR Senior Loadmaster with the A-team</option></select></label>
-          <label class="cg-speed" title="How often the cargo itself causes trouble: delayed or missing ULDs, heavier than declared, customs holds, extra last-minute pallets">Cargo problems <select id="l-trouble">
-            <option value="few">rare</option><option value="normal" selected>normal</option><option value="many">frequent</option></select></label>
           <label class="cg-speed" title="Going to make some food? The loadmaster answers every question himself with a reasonable choice (never an abort)"><input type="checkbox" id="l-auto"> Loadmaster decides</label>
-          <label class="cg-speed"><input type="checkbox" id="l-notify"> Notifications</label>
           <button id="b-start" class="cg-go">Clear ground crew to load</button>
           <button id="b-preloaded" class="cg-quiet" title="The cargo is already aboard (the flight moved here from another master sim, or you only fly the approach and landing): no loading, only the unloading at the destination">Already loaded: unload only</button>
           <button id="b-tip" class="cg-quiet" hidden title="An unlocked pallet rolls aft and the aircraft sits on its tail -- also on a PSX aircraft (frankencargo simulates it; PSX never tips)">Simulate a tail tip</button>
@@ -138,11 +130,6 @@
       </div>
     </section>
 
-    <details class="cg-card cg-wide cg-printer" id="cg-printer" hidden>
-      <summary><b>Aircraft printer</b> <span id="pr-sum" class="cg-hint"></span></summary>
-      <p class="cg-hint" id="pr-who"></p>
-      <div id="pr-list"></div>
-    </details>
 
     <section class="cg-card cg-wide" id="cg-vcard" hidden>
       <div class="cg-bar"><h2>Simulated aircraft</h2>
@@ -242,6 +229,27 @@
   <div id="cg-uld" class="cg-uldpop" hidden><div class="cg-uldbox" role="dialog" aria-modal="true">
     <button type="button" class="cg-uldx" id="cg-uldx" title="Close (Esc)">&times;</button>
     <div id="cg-uldbody"></div>
+  </div></div>
+  <div id="cg-settings" class="cg-uldpop" hidden><div class="cg-uldbox cg-setbox" role="dialog" aria-modal="true">
+    <button type="button" class="cg-uldx" id="cg-setx" title="Close (Esc)">&times;</button>
+    <h2>Settings</h2>
+    <h3>Ground crew and cargo</h3>
+    <div class="cg-setfields">
+          <label class="cg-setfield" title="Teams lashing loads on the main deck while the next ULD comes in">Tie-down teams <select id="l-teams"></select></label>
+          <label class="cg-setfield" title="The cargo handling team: how often handling goes wrong (stuck pallets, loader breakdowns, jammed locks, damage, inspection findings) and how quickly they work">Team <select id="l-crew">
+            <option value="rookie">CONAIR Trainee Loadmaster with ramp apprentices</option>
+            <option value="normal" selected>CONAIR Flight Loadmaster with ramp agents</option>
+            <option value="experienced">CONAIR Senior Loadmaster with the A-team</option></select></label>
+          <label class="cg-setfield" title="How often the cargo itself causes trouble: delayed or missing ULDs, heavier than declared, customs holds, extra last-minute pallets">Cargo problems <select id="l-trouble">
+            <option value="few">rare</option><option value="normal" selected>normal</option><option value="many">frequent</option></select></label>
+    </div>
+    <h3>Notifications</h3>
+    <label class="cg-setfield"><input type="checkbox" id="l-notify"> Browser notifications for the ground crew's questions and news</label>
+    <div id="cg-printer" class="cg-setprinter" hidden>
+      <h3>Aircraft printer <span id="pr-sum" class="cg-hint"></span></h3>
+      <p class="cg-hint" id="pr-who"></p>
+      <div id="pr-list"></div>
+    </div>
   </div></div>
   <script id="cg-config" type="application/json">{{ config|tojson }}</script>
   <script src="{{ path_prefix }}/static/cargo.js?v={{ static_version('cargo.js') }}"></script>
