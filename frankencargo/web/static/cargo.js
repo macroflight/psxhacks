@@ -50,8 +50,12 @@
   function posRects() {
     var r = {};
     var main = L.decks.main;
-    main.rows.forEach(function (row) {
-      var x = sx(row.arm - 63), w = 126 * SC - 3;
+    main.rows.forEach(function (row, k) {
+      // (rows closer together than a pallet's length -- A1/A2 -- get half the gap to each neighbour, not 63 in: A1 hid
+      // the start of A2's id)
+      var prev = main.rows[k - 1], next = main.rows[k + 1];
+      var a = Math.min(63, prev ? (row.arm - prev.arm) / 2 : 63), b = Math.min(63, next ? (next.arm - row.arm) / 2 : 63);
+      var x = sx(row.arm - a), w = (a + b) * SC - 3;
       if (row.single) r[row.positions.C] = {x: x, y: 40, w: w, h: 150};
       else { r[row.positions.R] = {x: x, y: 40, w: w, h: 73}; r[row.positions.L] = {x: x, y: 117, w: w, h: 73}; }
     });
@@ -231,7 +235,8 @@
     lg.appendChild(el("title", {}, lad === "up" ? "Upper deck ladder RAISED: ULDs must pass it -- nobody between " +
       "the upper and main decks" : "Upper deck ladder DOWN: access between the flight deck and the main deck"));
     svg.appendChild(lg);
-    svg.appendChild(el("text", {x: tx + 8, y: ty + 4, "class": "ladder-label ladder-" + lad},
+    // (below the deck, beside the door labels: on the plan it covered CL's id)
+    svg.appendChild(el("text", {x: fx, y: 205, "text-anchor": "middle", "class": "ladder-label ladder-" + lad},
                        lad === "up" ? "LADDER UP" : "LADDER"));
     [["FWD", "FWD CARGO DOOR · RH"], ["AFT", "AFT CARGO DOOR · RH"], ["BULK", "BULK · RH"]].forEach(function (d) {
       var deck = L.decks[d[0]], row = deck.rows[deck.door_row],
