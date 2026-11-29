@@ -255,6 +255,10 @@ def set_deadline(t):
     return old
 
 
+def deadline():
+    return getattr(_budget, "t", None)
+
+
 def out_of_time():
     t = getattr(_budget, "t", None)
     return t is not None and time.monotonic() > t

@@ -209,7 +209,9 @@ def plan_order(ac, plan, placed, rehandle=False):
         items.append({"id": i, "kg": by[i]["kg"], "arm": c["arm"], "cells": c["cells"], "doors": c["doors"],
                       "seq_hint": n, "late": model.late(by[i]),
                       # (cargo already aboard can't move: for the doors it counts as staying longest)
-                      "rank": ABOARD_RANK if by[i].get("aboard") else rank.get(i, 1)})
+                      # (rehandling: it may come off for a new load, so the doors are chosen as for any cargo staying
+                      # on -- psxhacks' campaign, seed 130: sent round to the nose door, two loads blocked each other)
+                      "rank": ABOARD_RANK if by[i].get("aboard") and not rehandle else rank.get(i, 1)})
     doors = choose_doors(ac, items)
     problems = ["%s CAN'T REACH ITS POSITION THROUGH ANY DOOR" % i for i, d in doors.items() if d is None]
     # (the next leg) cargo already aboard is in place: the order is only for the rest, starting from it
@@ -350,11 +352,31 @@ PLAN_BUDGET_S = 15.0      # (psxhacks' campaign, finding 5b) check_plan's search
 def check_plan(ac, plan):
     """Fit and order a cleaned plan: {"placed": {id: placement}, "unplaced": {id: why}, ...plan_order's}."""
     from frankencargo.engine import fit
-    old = fit.set_deadline(time.monotonic() + PLAN_BUDGET_S)
+    t = time.monotonic() + PLAN_BUDGET_S
+    old = fit.set_deadline(t if fit.deadline() is None else min(t, fit.deadline()))     # (a caller's budget holds)
     try:
         return _check_plan(ac, plan)
     finally:
         fit.set_deadline(old)
+
+
+def _budgeted(seconds):
+    """A decorator: the whole call (several check_plans) within this many seconds (psxhacks' campaign, 5b)."""
+    def wrap(fn):
+        def run(*a, **kw):
+            from frankencargo.engine import fit
+            t = time.monotonic() + seconds
+            old = fit.set_deadline(t if fit.deadline() is None else min(t, fit.deadline()))
+            try:
+                return fn(*a, **kw)
+            finally:
+                fit.set_deadline(old)
+        run.__name__, run.__doc__, run.__wrapped__ = fn.__name__, fn.__doc__, fn
+        return run
+    return wrap
+
+
+PRESET_BUDGET_S = 35.0       # (preset_around, fill_general: several check_plans; each check_plan PLAN_BUDGET_S at most)
 
 
 def _check_plan(ac, plan):
@@ -382,16 +404,25 @@ def _check_plan(ac, plan):
         # the crew's choice (plan "rehandle_ok"), offered with what comes off and the time it takes
         # (psxhacks' campaign, finding 7) the CG aimed at as the plan was, then elsewhere: the cargo aboard may leave
         # only aft room for the new loads balanced (aimed mid, the offer had the ZFW CG forward of its limit)
+        order_ids = [ld["id"] for ld in plan["loads"]]
         for t2 in dict.fromkeys((tgt,) + FALLBACK_TARGETS + REHANDLE_TARGETS):
             if t2 != tgt and fit.out_of_time():
                 break
-            f2 = fit.fit(ac, plan["loads"], rank, target_pct=t2, late_policy="door" if policy == "door" else "balance",
-                         rehandle=True)
-            r2 = plan_order(ac, plan, f2["placed"], rehandle=True)
-            more = [i for i in walled if i in f2["placed"]]
+            left = []                   # (walled loads left out again: over the MZFW with all of them, the latest go)
+            while True:
+                loads2 = [ld for ld in plan["loads"] if ld["id"] not in left]
+                f2 = fit.fit(ac, loads2, rank, target_pct=t2, late_policy="door" if policy == "door" else "balance",
+                             rehandle=True)
+                r2 = plan_order(ac, plan, f2["placed"], rehandle=True)
+                more = [i for i in walled if i in f2["placed"]]
+                over = r2["problems"] and all(p.startswith("ZFW ") and " OVER MAX " in p for p in r2["problems"])
+                if not (over and len(more) > 1) or fit.out_of_time():
+                    break
+                left.append(max(more, key=order_ids.index))
             if more and r2.get("rehandle") and not r2["problems"]:
                 offer = {"loads": more, "aboard": r2["rehandle"], "minutes": REHANDLE_MIN * len(r2["rehandle"])}
                 if plan.get("rehandle_ok"):
+                    f2 = dict(f2, unplaced=dict(f2["unplaced"], **{i: f["unplaced"][i] for i in left}))
                     f, r = f2, r2
                 break
     r["placed"] = {i: {"positions": c["positions"], "deck": c["deck"], "arm": round(c["arm"], 1), "doors": c["doors"],
@@ -444,6 +475,7 @@ FALLBACK_TARGETS = (22.0, 20.0, 26.0)
 REHANDLE_TARGETS = (28.0, 30.0)       # (a rehandling offer may need the new cargo further aft)
 
 
+@_budgeted(PRESET_BUDGET_S)
 def fill_general(ac, plan, fill_loads):
     """(Mats, 2026-11-28) "Fill with general cargo": every load already in the plan stays (the crew's own, cargo
     aboard); as many of fill_loads (in their order) are added as fit -- placed, within the MZFW, and no problem the plan
@@ -491,6 +523,7 @@ def fill_general(ac, plan, fill_loads):
     return best[0], best[1], [x["id"] for x in extra[:lo]]
 
 
+@_budgeted(PRESET_BUDGET_S)
 def preset_around(ac, plan, preset_loads):
     """(Mats) a preset on a leg with cargo already aboard (Trips: "aboard"/"through" loads): those stay; the preset's
     loads are added around them (an id clash renamed), dropping those that no longer fit (unplaced, then the heaviest

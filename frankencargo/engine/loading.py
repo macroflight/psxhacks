@@ -145,7 +145,8 @@ def _mode(result):
 def _items(result, plan):
     by = {ld["id"]: ld for ld in plan["loads"]}
     return {i: {"id": i, "kg": by[i]["kg"], "arm": c["arm"], "cells": [tuple(x) for x in c.get("cells", [])],
-                "deck": c["deck"], "late": model.late(by[i])} for i, c in result["placed"].items()}
+                "deck": c["deck"], "late": model.late(by[i]), "doors": list(c.get("doors") or [])}
+            for i, c in result["placed"].items()}
 
 
 def _initial_doors(rng, queues):
@@ -325,8 +326,11 @@ def _in_the_way(ac, st, items, i, door):
     p = sequence.path(ac, items[i], door)
     if not p:
         return []
-    return sorted(j for j in st["aboard"] if j != i and j in items and items[j]["deck"] == items[i]["deck"] and
-                  set(items[j]["cells"]) & p)
+    # (psxhacks' campaign, seed 92) one rolling in through another door counts at its place too: P01-2 came in by the
+    # side door past PIPE1, still on its way in through the nose door to cells in P01-2's way
+    moving = {d["job"]["id"] for d in st.get("doors", {}).values() if d.get("job") and d["job"]["dir"] == "in"}
+    return sorted(j for j in set(st["aboard"]) | moving if j != i and j in items and
+                  items[j]["deck"] == items[i]["deck"] and set(items[j]["cells"]) & p)
 
 
 def _ground(plan, st):
@@ -430,9 +434,12 @@ def auto_decide(ac, plan, result, st, rng):
         soon = (dec.get("eta") or 0) - st["t"] <= AUTO_WAIT_S
         choice = "last" if "last" in opts else ("wait" if soon or "leave" not in opts else "leave")
     elif dec["kind"] == "stuck":
-        choice = "leave" if "leave" in opts else "wait"
+        # (still stuck with the support in place: waiting changes nothing -- psxhacks' campaign, seeds 51/38)
+        choice = "leave" if "leave" in opts else ("abort" if dec.get("after_support") and "abort" in opts else "wait")
     elif dec["kind"] == "heavy":
         choice = "takeoff"
+    elif dec["kind"] == "overweight":
+        choice = "leave"
     elif dec["kind"] == "extra":
         choice = "decline" if dec["offer"]["rehandle"] else "accept"      # (no delay for them)
     elif dec["kind"] == "fuel":
@@ -443,7 +450,8 @@ def auto_decide(ac, plan, result, st, rng):
         return []
     words = {"last": "LOAD IT LAST", "wait": "WAIT FOR IT", "leave": "LEAVE IT BEHIND", "takeoff": "TAKE IT OFF",
              "accept": "ACCEPT THEM", "decline": "DECLINE THEM", "continue": "CONTINUE WITH THE NEW FUEL",
-             "fuel_back": "THE OLD PLANNED FUEL BACK"}[choice]
+             "fuel_back": "THE OLD PLANNED FUEL BACK", "abort": "ABORT (STILL NOT SAFE WITH THE SUPPORT IN PLACE)"}.get(
+                 choice, choice.upper())
     lm = CREWS.get(st.get("crew"), CREWS["normal"])["lm"]
     trace(st, "loadmaster_decided", kind=dec["kind"], about=dec["id"], choice=choice, options=opts)
     return [("info", "LOADMASTER DECIDED (%s): %s -- %s" % (lm, dec["id"], words))] + \
@@ -471,6 +479,12 @@ def _next_time(st):
             ts.append(d["broken"]["until"])
     ts += list(st.get("holds", {}).values())
     ts += [at for at, _ in st.get("paperwork", {}).values()]
+    sup = st.get("support")
+    if sup and not sup.get("ready"):
+        ts.append(sup["until"])             # (psxhacks' campaign, seed 51: a tiedown never got "in place" otherwise)
+    if st.get("side_started") and any(d.get("after_side") for d in st["doors"].values()):
+        ts.append(st["t"])                  # (psxhacks' campaign, seed 64: the nose door waited for a _step that never
+                                            # came -- every door blocked, nothing timed)
     ins = st.get("inspection") or {}
     if ins.get("state") == "inspecting" and ins.get("until") is not None:
         ts.append(ins["until"])
@@ -519,6 +533,10 @@ def _paperwork(ac, plan, result, st, items, by, ev):
 
 def _step(ac, plan, result, st, items, by, rng, ev):
     t = st["t"]
+    sup = st.get("support")
+    if sup and not sup.get("ready") and not st.get("unload") and t >= sup["until"]:
+        sup["ready"] = True                 # (unloading: _untie sees to it)
+        ev.append(("info", "%s IS IN PLACE: LOADING GOES ON" % SUPPORT_NAMES[sup["kind"]][2:]))
     if st.get("paperwork") and not st.get("unload"):
         _paperwork(ac, plan, result, st, items, by, ev)
     for i, at in list(st["late"].items()):
@@ -709,6 +727,19 @@ def _start_jobs(ac, plan, result, st, items, by, rng, ev):
                 ev.append(("lmc", "GROUND CREW: %s %s -- WEIGHED %s KG, NOT %s AS DECLARED (LMC %+d KG)" % (
                     i, "LOOKS HEAVY" if diff > 0 else "SEEMS LIGHT", "{:,}".format(st["kg"][i]),
                     "{:,}".format(by[i]["kg"]), diff)))
+                over = _limit_issue(ac, result, by, i, st["kg"][i])
+                if over and not st["decision"]:
+                    # (psxhacks' campaign, seed 35) SARC1 weighed 18,180 kg went to GR+HR anyway: 9,090 kg a position
+                    # over the wing, where the limit is 8,210
+                    if staged:
+                        d["queue"].insert(0, i)
+                    st["decision"] = {"kind": "overweight", "id": i, "why": over,
+                                      "text": "%s WEIGHS %s KG: %s AT %s. LEAVE IT BEHIND, OR ABORT?" % (
+                                          i, "{:,}".format(st["kg"][i]), over,
+                                          "+".join(result["placed"][i]["positions"])),
+                                      "options": ["leave", "abort"]}
+                    ev.append(("decision", st["decision"]["text"]))
+                    return
             else:
                 st["kg"][i] = st["kg"].get(i, by[i]["kg"])
         ins, outs = _under_way(st)
@@ -801,6 +832,8 @@ def _start_jobs(ac, plan, result, st, items, by, rng, ev):
             st.setdefault("replans", []).append("RE-SEQUENCED DURING LOADING (%s COULDN'T GO NEXT)" % i)
             return
         st["_reseq"] = sig
+        if st.get("support") and not st["support"].get("ready"):
+            return                              # (the support is on its way: nothing to ask until it's in place)
         trace(st, "stuck", id=i, why=p, blocked=[list(b) for b in blocked], aboard=sorted(st["aboard"]))
         if st.get("unload"):
             # (psxhacks' fuzzing, seed 82) unloading: "leave it behind / offload" means nothing here (it asked for
@@ -816,6 +849,8 @@ def _start_jobs(ac, plan, result, st, items, by, rng, ev):
                 ev.append(("hiccup", text))
                 return
             st["decision"] = {"kind": "stuck", "id": i, "why": p,
+                              "after_support": bool((st.get("support") or {}).get("ready")) or bool(
+                                  kind == "tiedown" and plan["tiedown"]),
                               "text": "UNLOADING CAN'T GO ON SAFELY: %s NEXT WOULD GIVE %s -- AND NO OTHER ORDER WORKS. "
                                       "WAIT (THE GROUND CREW LOOKS AGAIN) OR ABORT?" % (i, p),
                               "options": ["wait", "abort"]}
@@ -831,7 +866,21 @@ def _start_jobs(ac, plan, result, st, items, by, rng, ev):
         if (head and isinstance(head[0], dict) and head[0].get("dir") == "out") or i in st["aboard"]:
             # (psxhacks' campaign, seed 419) a ULD coming off (rehandled out of the way, or offloaded): "leave it
             # behind" did nothing for it and the question came back at once, for ever
+            kind = "jack" if "FORWARD" in p or "NOSE GEAR OVERLOADED" in p else "tiedown"
+            if not way and ("TAIL TIP" in p or "FORWARD" in p or "NOSE GEAR OVERLOADED" in p):
+                if not st.get("support") and not (kind == "tiedown" and plan["tiedown"]):
+                    # (psxhacks' campaign, seeds 51/38) as when unloading: a nose gear jack or a temporary nose wheel
+                    # tiedown first -- waiting changed nothing, and it asked for ever
+                    dur = _u(rng, NOSE_JACK_S if kind == "jack" else TEMP_TIEDOWN_S)
+                    text = "%s CAN'T COME OFF SAFELY NOW (%s): FIRST %s IS ARRANGED (ABOUT %d MIN), THEN LOADING GOES ON" % (
+                        i, p, SUPPORT_NAMES[kind], round(dur / 60))
+                    st["support"] = {"kind": kind, "until": st["t"] + dur, "ready": False, "why": p, "text": text}
+                    trace(st, "support", kind=kind, why=p, until=round(st["t"] + dur, 1))
+                    ev.append(("hiccup", text))
+                    return
             st["decision"] = {"kind": "stuck", "id": i, "why": p,
+                              "after_support": bool((st.get("support") or {}).get("ready")) or bool(
+                                  "TAIL TIP" in p and plan["tiedown"]),
                               "text": "LOADING CAN'T GO ON SAFELY: TAKING %s OFF NEXT WOULD GIVE %s -- AND NO OTHER "
                                       "ORDER WORKS. WAIT (THE GROUND CREW LOOKS AGAIN), OFFLOAD SOMETHING (CHOOSE IN "
                                       "THE OFFLOAD LIST) OR ABORT?" % (i, p),
@@ -969,6 +1018,9 @@ def _accept_extra(ac, plan, result, st, rng):
             st["psx_doors"][door] = "closed"
         d = st["doors"][door]
         blockers = [j for j in offer["rehandle"] if result["doors"].get(j) == door]
+        # (psxhacks' campaign, seed 76) in the order they can come out: P07 at A2 went first with P18 at A1 in its way
+        its = _items(result, plan)
+        blockers = _way_out_order(ac, its, door, blockers, lambda j: len(sequence.path(ac, its[j], door)))
         d["queue"] += [{"id": j, "dir": "out"} for j in blockers] + list(ids) + \
             [{"id": j, "dir": "in"} for j in reversed(blockers)]
         if d["state"] in ("closed", "closing") and d.get("open_at") is None:
@@ -1288,6 +1340,19 @@ def decide(ac, plan, result, st, action, rng, ids=None):
         # (it can't be loaded safely now): not loaded, an LMC; the rest goes on
         ev += offload(ac, plan, result, st, [dec["id"]], rng)
         st["decision"] = None
+    elif action == "leave" and dec and dec["kind"] == "overweight":
+        i = dec["id"]
+        by = {ld["id"]: ld for ld in plan["loads"]}
+        order = _order_for(ac, plan, result, st, _items(result, plan), _rest(st, i))
+        if order is not None:
+            _set_queues(st, result, order)
+        for d in st["doors"].values():
+            d["queue"] = [x for x in d["queue"] if x != i]
+        st["missing"].append(i)
+        st["lmc"].append({"id": i, "kg": -st["kg"].get(i, by[i]["kg"]), "why": "OVER THE POSITION LIMIT, LEFT BEHIND"})
+        st["decision"] = None
+        ev.append(("lmc", "%s LEFT BEHIND (TOO HEAVY FOR ITS POSITION) (LMC -%s KG)" % (
+            i, "{:,}".format(st["kg"].get(i, by[i]["kg"])))))
     elif action == "leave" and dec and dec["kind"] == "delayed":
         i = dec["id"]
         by = {ld["id"]: ld for ld in plan["loads"]}
@@ -1338,14 +1403,29 @@ def _rehandle_way(ac, st, items, door, way):
     first, ahead of the door's outgoing ULDs, and goes back in after theirs go back in. False if it can't (not all
     aboard, already scheduled, or it can't use this door)."""
     d = st["doors"][door]
-    pending = {x["id"] for x in d["queue"] if isinstance(x, dict)} | ({d["job"]["id"]} if d["job"] else set())
-    if not all(j in st["aboard"] and j not in pending and door in items[j]["doors"] for j in way):
-        return False
-    order = _way_out_order(ac, items, door, way, lambda j: len(sequence.path(ac, items[j], door)))
     q = d["queue"]
     k1 = 0
     while k1 < len(q) and isinstance(q[k1], dict) and q[k1]["dir"] == "out":
         k1 += 1
+    head_outs = [x["id"] for x in q[:k1]]
+    if way and all(j in head_outs[1:] for j in way):
+        # already coming off, but after the one they're in the way of: the outgoing ones re-ordered so each can come
+        # out (and back in the other way round) -- psxhacks' campaign, seed 76
+        order = _way_out_order(ac, items, door, head_outs, lambda j: len(sequence.path(ac, items[j], door)))
+        if order == head_outs:
+            return False
+        jobs = {x["id"]: x for x in q[:k1]}
+        rest = list(q[k1:])
+        idx = [n for n, x in enumerate(rest) if isinstance(x, dict) and x["dir"] == "in" and x["id"] in jobs]
+        back = [j for j in reversed(order) if j in {rest[n]["id"] for n in idx}]
+        for n, j in zip(idx, back):                 # (back in the other way round, where they were in the queue)
+            rest[n] = {"id": j, "dir": "in"}
+        d["queue"] = [jobs[j] for j in order] + rest
+        return True
+    pending = {x["id"] for x in q if isinstance(x, dict)} | ({d["job"]["id"]} if d["job"] else set())
+    if not all(j in st["aboard"] and j not in pending and door in items[j]["doors"] for j in way):
+        return False
+    order = _way_out_order(ac, items, door, way, lambda j: len(sequence.path(ac, items[j], door)))
     k2 = k1
     while k2 < len(q) and isinstance(q[k2], dict) and q[k2]["dir"] == "in":
         k2 += 1

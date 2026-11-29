@@ -469,6 +469,25 @@ class TestTeamsAndTrouble(unittest.TestCase):
         self.assertTrue(st["offloaded"])
 
 
+    def test_weighed_at_the_door_over_the_position_limit_is_left_behind(self):
+        # (psxhacks' campaign, seed 35) weighed heavier at the door than its position takes: asked, and the loadmaster
+        # leaves it behind -- it went in and was flown there
+        over = 0
+        for seed in range(6):
+            plan, res = make([pmc(1, "CR", kg=4700), pmc(2), pmc(3)], 0, 0)
+            rng = random.Random(seed)
+            with mock.patch.multiple(loading, NO_SHOW=0, STUCK=0, LOADER_BREAKS=0, WEIGHT_OFF=1.0, PAPERWORK=0, EXTRA=0):
+                st = loading.start(AC, plan, res, 0.0, rng)
+                st["auto"] = True
+                evs = run(plan, res, st, rng)
+            self.assertEqual(st["phase"], "done")
+            if st["kg"]["P1"] > 4808:
+                self.assertIn("P1", st["missing"])
+                self.assertNotIn("P1", st["aboard"])
+                self.assertTrue(any("TOO HEAVY FOR ITS POSITION" in t for _, t in evs))
+                over += 1
+        self.assertGreater(over, 0)
+
     def test_paperwork_over_the_position_limit_is_asked(self):
         # (psxhacks' campaign, seed 6) heavier in the paperwork than its position (CR: 4,808 kg) takes: asked, and the
         # loadmaster takes it off -- it was flown there
@@ -985,7 +1004,11 @@ class TestUnloading(unittest.TestCase):
             self.assertIsNone(u["decision"])
             u["_reseq"] = None
             loading._start_jobs(AC, plan, res, u, items, by, rng, ev)
+            self.assertIsNone(u["decision"])                # (the tiedown is on its way: nothing asked yet)
+            u["support"]["ready"], u["_reseq"] = True, None
+            loading._start_jobs(AC, plan, res, u, items, by, rng, ev)
         self.assertEqual(u["decision"]["options"], ["wait", "abort"])
+        self.assertTrue(u["decision"]["after_support"])
         loading.auto_decide(AC, plan, res, dict(u, auto=True), rng)
         loading.decide(AC, plan, res, u, "wait", rng)
         self.assertIsNone(u["decision"])
@@ -1112,3 +1135,33 @@ class TestRehandleWay(unittest.TestCase):
         self.assertEqual(st["doors"]["side"]["queue"], [{"id": "P3", "dir": "out"}, {"id": "P1", "dir": "out", "final": True},
                                                         {"id": "P3", "dir": "in"}, "P9"])
         self.assertFalse(loading._rehandle_way(AC, st, items, "side", ["P3"]))       # (already scheduled)
+
+
+    def test_outgoing_ones_reordered_when_one_is_in_anothers_way(self):
+        # (psxhacks' campaign, seed 76) [P07 out, P18 out, X1, P18 in, P07 in] by the nose door, P18 at A1 in the way
+        # of P07 at A2: P18 comes off first and goes back in last
+        items = {"P07": {"cells": [("main", 1, "L"), ("main", 1, "R")], "doors": ["nose"]},
+                 "P18": {"cells": [("main", 0, "L"), ("main", 0, "R")], "doors": ["nose"]}}
+        st = {"aboard": {"P07": True, "P18": True},
+              "doors": {"nose": {"queue": [{"id": "P07", "dir": "out"}, {"id": "P18", "dir": "out"}, "X1",
+                                           {"id": "P18", "dir": "in"}, {"id": "P07", "dir": "in"}], "job": None}}}
+        self.assertTrue(loading._rehandle_way(AC, st, items, "nose", ["P18"]))
+        self.assertEqual(st["doors"]["nose"]["queue"], [{"id": "P18", "dir": "out"}, {"id": "P07", "dir": "out"}, "X1",
+                                                        {"id": "P07", "dir": "in"}, {"id": "P18", "dir": "in"}])
+
+
+class TestMovingCountsInTheWay(unittest.TestCase):
+    def test_one_rolling_in_through_another_door_is_in_the_way(self):
+        # (psxhacks' campaign, seed 92) PIPE1 rolling in through the nose door to cells in P01-2's way from the side door
+        items = {"PIPE1": {"cells": [("main", 10, "L"), ("main", 11, "L"), ("main", 12, "L")], "deck": "main"},
+                 "P01-2": {"cells": [("main", 9, "L")], "deck": "main"}}
+        st = {"aboard": {}, "doors": {"nose": {"job": {"id": "PIPE1", "dir": "in"}}, "side": {"job": None}}}
+        self.assertEqual(loading._in_the_way(AC, st, items, "P01-2", "side"), ["PIPE1"])
+
+
+class TestItemsHaveDoors(unittest.TestCase):
+    def test_items_carry_their_doors(self):
+        # (psxhacks' campaign, crash 13) _rehandle_way read items[j]["doors"], which _items didn't have: KeyError
+        plan, res = make([pmc(1), pmc(2)], 0, 0)
+        its = loading._items(res, plan)
+        self.assertEqual(its["P1"]["doors"], res["placed"]["P1"]["doors"])
