@@ -407,6 +407,7 @@ class WebUI:  # pylint: disable=too-many-public-methods
                                     self.trip.data["aircraft"])
         except trip_mod.TripError as e:
             raise web.HTTPBadRequest(text=str(e)) from e
+        new["simulated"] = self.app.new_trip_simulated()
         return await self._replace(new, data)
 
     async def _replace(self, new, form):

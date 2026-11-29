@@ -85,7 +85,9 @@ next leg gets the cargo as it really is aboard.
 A leg's **Aircraft** choice decides what is loaded: the **simulated
 747-400F** (no PSX needed: ground power, APU, doors, a fuel truck, a
 printer, a simulated flight, a ZFW set like BACARS) or **PSX**. It can be
-changed while nothing is loading or aboard. With PSX the page warns when
+changed while nothing is loading or aboard. A new Trip loads PSX when
+frankencargo is connected to it (the simulated aircraft otherwise, and
+with `--no-psx`). With PSX the page warns when
 PSX's tail number isn't the Trip's aircraft, and loading needs PSX set to
 the Freighter (or Freighter ER).
 

@@ -82,6 +82,10 @@ class App:  # pylint: disable=too-many-instance-attributes
         if not args.no_psx:
             from frankencargo.psxlink import PsxLink  # pylint: disable=import-outside-toplevel
             self.psx_link = PsxLink(args.psx_host, args.psx_port, args.name, VERSION)
+        if self.trip.data.pop("new_here", False):
+            # (Mats 2026-11-29) a new Trip loads PSX when frankencargo talks to it; it connects in
+            # a moment
+            self.trip.data["simulated"] = self.psx_link is None
         self.link = self.virtual_link
         if not self.trip.data.get("simulated", True) and self.psx_link is not None:
             self.link = self.psx_link
@@ -176,6 +180,7 @@ class App:  # pylint: disable=too-many-instance-attributes
                               path, e, bad)
                 os.replace(path, bad)
         t = trip_mod.Trip(trip_mod.new_trip(["ESSA", "EHAM"], description="A new trip"), path)
+        t.data["new_here"] = True       # (App picks its aircraft: PSX unless --no-psx)
         t.changed(now=True)
         logging.info("New Trip in %s", path)
         return t
@@ -342,6 +347,14 @@ class App:  # pylint: disable=too-many-instance-attributes
         self.trip.data["simulated"] = bool(simulated)
         self.trip.changed(now=True)
 
+    def new_trip_simulated(self):
+        """Return True if a new Trip should load the simulated aircraft: PSX when connected to it.
+
+        (Mats 2026-11-29: a new Trip on the slave sim started on the simulated aircraft, and its
+        loading waited for the simulated aircraft's ground power while PSX had it.)
+        """
+        return not (self.psx_link is not None and self.psx_link.state.connected)
+
     def keep_copy(self):
         """Keep a copy of the Trip in saved/ beside the working file, under a descriptive name.
 
@@ -384,6 +397,10 @@ class App:  # pylint: disable=too-many-instance-attributes
             self.trip = new
             self.loader.trip = new
             self.loader.resume()
+            if not new.data.get("simulated", True) and self.psx_link is None:
+                new.data["simulated"] = True        # (a file made on a sim with PSX, here without)
+            self.link = self.psx_link if not new.data.get("simulated", True) else self.virtual_link
+            self.loader.link = self.link            # (it kept the old Trip's aircraft)
             self.virtual_link.tail = new.data["aircraft"]["tail"]
             self.virtual_link.apply()
             new.changed(now=True)

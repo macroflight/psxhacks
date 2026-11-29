@@ -311,7 +311,7 @@ class TestHandOver(unittest.TestCase):
         self.assertIn("P03", t.flight(2)["changes"][-1]["text"])
 
 
-class FakeApp:  # pylint: disable=too-few-public-methods
+class FakeApp:  # pylint: disable=too-few-public-methods,too-many-instance-attributes
     """What WebUI needs of frankencargo.App, without PSX."""
 
     def __init__(self):
@@ -342,6 +342,12 @@ class FakeApp:  # pylint: disable=too-few-public-methods
         """Refuse PSX (there is none)."""
         if not simulated:
             raise trip_mod.TripError("no PSX")
+
+    psx_connected = False
+
+    def new_trip_simulated(self):
+        """Return True (the simulated aircraft) unless PSX is connected, as App does."""
+        return not self.psx_connected
 
     def replace_trip(self, data, force=False):
         """Put a new Trip in place of this one (refused while busy unless forced, as App does)."""
@@ -440,6 +446,16 @@ class TestWeb(AioHTTPTestCase):
         self.assertEqual(self.fake.trip.route, ["EHAM", "KJFK"])
         r = await self.client.get(r.headers["Location"])
         self.assertIn("kept as <code>/kept/old.json</code>", await r.text())
+
+    async def test_new_trip_loads_psx_when_connected(self):
+        """A new Trip loads PSX when frankencargo is connected to it, else the simulated one."""
+        self.fake.psx_connected = True
+        r = await self.client.post("/trip/new", data={"route": "EHAM-KJFK"}, allow_redirects=False)
+        self.assertEqual(r.status, 302)
+        self.assertFalse(self.fake.trip.data["simulated"])
+        self.fake.psx_connected = False
+        await self.client.post("/trip/new", data={"route": "EHAM-KJFK"}, allow_redirects=False)
+        self.assertTrue(self.fake.trip.data["simulated"])
 
     async def test_fill_with_general_cargo(self):
         """The Fill button keeps the crew's loads and fills the room left with cargo."""
