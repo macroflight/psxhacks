@@ -41,7 +41,8 @@ optional: a sim that doesn't run frankencargo doesn't need it).
 ## The Trip
 
 A Trip is a route of two or more airports, a leg between each, flown by
-one aircraft for one airline (chosen when the Trip is made). Each leg has
+one aircraft for one airline (chosen when the Trip is made: any airline's
+3-letter ICAO code, with its name if you like). Each leg has
 its own flight number and callsign (by default the airline's code plus the
 flight number, e.g. MPH126). The **Trip page** (`/trip`) lists the legs with their flight number, callsign, status
 and payload, saves the whole Trip to a file, loads one from a file, and

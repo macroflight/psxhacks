@@ -84,6 +84,19 @@ class TestTripFile(unittest.TestCase):
         f2["callsign"] = "MPH9A"
         self.assertEqual(trip_mod.callsign_of(data, f2), "MPH9A")
 
+    def test_any_airline(self):
+        """Any 3-letter ICAO code is an airline, named or not; the suggested ones keep theirs."""
+        data = trip_mod.new_trip("ESSA-EHAM", "sas", airline_name_="Scandinavian")
+        self.assertEqual((data["trip"]["airline"], trip_mod.airline_name(data)),
+                         ("SAS", "Scandinavian"))
+        self.assertEqual(trip_mod.airlines_for(data)["SAS"], "Scandinavian")
+        self.assertEqual(trip_mod.airline_name(trip_mod.new_trip("ESSA-EHAM", "GTI")),
+                         "Atlas Air")
+        self.assertEqual(trip_mod.airline_name(trip_mod.new_trip("ESSA-EHAM", "ABW")), "")
+        for bad in ("AB", "ABCD", "A1B"):
+            with self.assertRaises(trip_mod.TripError):
+                trip_mod.new_trip("ESSA-EHAM", bad)
+
     def test_bad_route_and_aircraft(self):
         """Refuse bad routes and aircraft weights; take good ones into every plan."""
         for route in ("ESSA", "ESSA-ESSA", "ESSA-E!AM"):

@@ -11,6 +11,7 @@ instance that becomes active resumes from the highest `seq` it holds.
 import copy
 import json
 import os
+import re
 import tempfile
 import time
 import uuid
@@ -106,11 +107,29 @@ def new_flight(route, leg, fuel_kg=0):
 
 
 def clean_airline(airline):
-    """Return the Trip's airline: one of model.AIRLINES' ICAO codes, or "" for none."""
+    """Return the Trip's airline: an ICAO airline code (3 letters), or "" for none.
+
+    Any airline (Mats 2026-11-29), not only model.AIRLINES' (those are suggested on the page).
+    """
     code = str(airline or "").strip().upper()
-    if code and code not in model.AIRLINES:
-        raise TripError("airline: one of " + ", ".join(sorted(model.AIRLINES)))
+    if code and not re.fullmatch(r"[A-Z]{3}", code):
+        raise TripError("airline: a 3-letter ICAO airline code, e.g. GTI")
     return code
+
+
+def airline_name(data):
+    """Return the Trip's airline's name: its own, model.AIRLINES', else "" (only the code)."""
+    t = data["trip"]
+    return t.get("airline_name") or model.AIRLINES.get(t.get("airline") or "", "")
+
+
+def airlines_for(data):
+    """Return {code: name} for the page: model.AIRLINES plus the Trip's own airline."""
+    out = dict(model.AIRLINES)
+    code = data["trip"].get("airline")
+    if code:
+        out[code] = airline_name(data) or code
+    return out
 
 
 def callsign_of(data, f):
@@ -121,15 +140,17 @@ def callsign_of(data, f):
     return (data["trip"].get("airline") or "") + flight if flight else ""
 
 
-def new_trip(route, airline="", description="", ac=None):
+def new_trip(route, airline="", description="", ac=None, airline_name_=""):
     """Return a new Trip over the route (two or more airports), a draft flight per leg.
 
-    The airline (an ICAO code of model.AIRLINES) is the Trip's, for every leg.
+    The airline (an ICAO airline code; airline_name_ its name, optional) is the Trip's, for
+    every leg.
     """
     route = clean_route(route)
     airline = clean_airline(airline)
+    name = str(airline_name_ or "").strip()[:40] if airline else ""
     data = {"format": FORMAT, "seq": 0, "saved_at": None,
-            "trip": {"id": str(uuid.uuid4()), "airline": airline,
+            "trip": {"id": str(uuid.uuid4()), "airline": airline, "airline_name": name,
                      "description": str(description or "")[:120], "route": route,
                      "created": _now_iso(), "completed_at": None},
             "aircraft": clean_aircraft(ac or {}, default_aircraft()),

@@ -25,7 +25,7 @@
     <div class="tr-head"><span class="cg-hint">{{ role_text }}</span>
       <a class="cg-help" href="{{ path_prefix }}/manual" target="_blank" title="frankencargo's manual (a new tab)">? Help</a></div>
     <h1>📦 Trip {{ trip.route|join(" - ") }}</h1>
-    <p>{% if trip.airline %}{{ airlines.get(trip.airline, trip.airline) }} ({{ trip.airline }}) · {% endif %}{{ trip.description }}
+    <p>{% if trip.airline %}{% if airline_name %}{{ airline_name }} {% endif %}({{ trip.airline }}) · {% endif %}{{ trip.description }}
       {% if trip.completed_at %}<b>Completed {{ trip.completed_at }}Z.</b>{% endif %}</p>
     <div class="tr-box">
       <h2>Aircraft</h2>
@@ -88,9 +88,11 @@
       {% endif %}
       <form method="post" action="{{ path_prefix }}/trip/new">
         <label>Route <input name="route" placeholder="ESSA-EHAM-KJFK" required maxlength="80"></label>
-        <label>Airline <select name="airline"><option value="">--</option>
-          {% for code, name in airlines.items() %}<option value="{{ code }}">{{ name }} ({{ code }})</option>{% endfor %}
-        </select></label>
+        <label title="Any airline: its 3-letter ICAO code (the list suggests some)">Airline <input name="airline"
+          list="tr-airlines" maxlength="3" size="5" pattern="[A-Za-z]{3}" placeholder="GTI" autocomplete="off">
+          <datalist id="tr-airlines">{% for code, name in airlines.items() %}<option value="{{ code }}">{{ name }}</option>{% endfor %}</datalist></label>
+        <label title="Optional: shown with the code (the suggested airlines have theirs)">Airline name <input
+          name="airline_name" maxlength="40" placeholder="(optional)"></label>
         <label>Description <input name="description" maxlength="120"></label>
         {% if busy_text %}<label class="tr-force"><input type="checkbox" name="force" value="1" required> Start
           anyway</label>{% endif %}

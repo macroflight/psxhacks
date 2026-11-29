@@ -267,7 +267,8 @@ class WebUI:  # pylint: disable=too-many-public-methods
                 "codes": list(model.CODES),
                 "specials": {k: {"label": v[0], "load": v[1]}
                              for k, v in model.CONAIR_SPECIALS.items()},
-                "monitor": monitor, "page": base, "flight_id": leg, "airlines": model.AIRLINES,
+                "monitor": monitor, "page": base, "flight_id": leg,
+                "airlines": trip_mod.airlines_for(self.trip.data),
                 "may_set_printer": not self.app.readonly(), "state": self.payload(leg)}
 
     # -- pages -------------------------------------------------------------------------------
@@ -383,6 +384,7 @@ class WebUI:  # pylint: disable=too-many-public-methods
                             "payload_kg": (res.get("final") or {}).get("payload_kg"),
                             "ok": res.get("ok")})
         return self.render("trip.html", {"airlines": model.AIRLINES, "trip": self.trip.data["trip"],
+                                         "airline_name": trip_mod.airline_name(self.trip.data),
                                          "aircraft": self.trip.data["aircraft"],
                                          "ranges": {"dow_kg": aircraft.DOW_RANGE,
                                                     "mzfw_kg": aircraft.MZFW_RANGE,
@@ -404,7 +406,8 @@ class WebUI:  # pylint: disable=too-many-public-methods
         try:
             new = trip_mod.new_trip(str(data.get("route") or ""), str(data.get("airline") or ""),
                                     str(data.get("description") or ""),
-                                    self.trip.data["aircraft"])
+                                    self.trip.data["aircraft"],
+                                    str(data.get("airline_name") or ""))
         except trip_mod.TripError as e:
             raise web.HTTPBadRequest(text=str(e)) from e
         new["simulated"] = self.app.new_trip_simulated()
