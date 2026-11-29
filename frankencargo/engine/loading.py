@@ -721,30 +721,8 @@ def _start_jobs(ac, plan, result, st, items, by, rng, ev):
             if rng.random() < _odds(st, "NO_SHOW") and not st.get("late_once", {}).get(i):
                 _no_show(ac, plan, result, st, items, by, rng, ev, i)
                 return
-            if rng.random() < _odds(st, "WEIGHT_OFF"):
-                # (Mats) spotted by the ground crew at the door -- mostly heavier than the paperwork says
-                f = rng.uniform(0.05, 0.20) if rng.random() < 0.75 else -rng.uniform(0.03, 0.08)
-                st["kg"][i] = int(round(by[i]["kg"] * (1 + f) / 10) * 10)
-                diff = st["kg"][i] - by[i]["kg"]
-                st["lmc"].append({"id": i, "kg": diff, "why": "WEIGHT"})
-                ev.append(("lmc", "GROUND CREW: %s %s -- WEIGHED %s KG, NOT %s AS DECLARED (LMC %+d KG)" % (
-                    i, "LOOKS HEAVY" if diff > 0 else "SEEMS LIGHT", "{:,}".format(st["kg"][i]),
-                    "{:,}".format(by[i]["kg"]), diff)))
-                over = _limit_issue(ac, result, by, i, st["kg"][i])
-                if over and not st["decision"]:
-                    # (psxhacks' campaign, seed 35) SARC1 weighed 18,180 kg went to GR+HR anyway: 9,090 kg a position
-                    # over the wing, where the limit is 8,210
-                    if staged:
-                        d["queue"].insert(0, i)
-                    st["decision"] = {"kind": "overweight", "id": i, "why": over,
-                                      "text": "%s WEIGHS %s KG: %s AT %s. LEAVE IT BEHIND, OR ABORT?" % (
-                                          i, "{:,}".format(st["kg"][i]), over,
-                                          "+".join(result["placed"][i]["positions"])),
-                                      "options": ["leave", "abort"]}
-                    ev.append(("decision", st["decision"]["text"]))
-                    return
-            else:
-                st["kg"][i] = st["kg"].get(i, by[i]["kg"])
+            if _weigh_in(ac, result, st, by, rng, ev, i):
+                return                              # (too heavy for its place: the crew is asked)
         ins, outs = _under_way(st)
         way = _in_the_way(ac, st, items, i, name)
         p = ("%s IN THE WAY" % " ".join(way)) if way else \
@@ -1072,21 +1050,38 @@ def _stage_next(ac, plan, result, st, items, by, rng, ev, name, d, rank):
         if rng.random() < _odds(st, "NO_SHOW") and not st.get("late_once", {}).get(i):
             _no_show(ac, plan, result, st, items, by, rng, ev, i)
             return
-        if rng.random() < _odds(st, "WEIGHT_OFF"):
-            f = rng.uniform(0.05, 0.20) if rng.random() < 0.75 else -rng.uniform(0.03, 0.08)
-            st["kg"][i] = int(round(by[i]["kg"] * (1 + f) / 10) * 10)
-            diff = st["kg"][i] - by[i]["kg"]
-            st["lmc"].append({"id": i, "kg": diff, "why": "WEIGHT"})
-            ev.append(("lmc", "GROUND CREW: %s %s -- WEIGHED %s KG, NOT %s AS DECLARED (LMC %+d KG)" % (
-                i, "LOOKS HEAVY" if diff > 0 else "SEEMS LIGHT", "{:,}".format(st["kg"][i]),
-                "{:,}".format(by[i]["kg"]), diff)))
-        else:
-            st["kg"][i] = st["kg"].get(i, by[i]["kg"])
+        if _weigh_in(ac, result, st, by, rng, ev, i):
+            return                                  # (asked: it stays first in the queue, not on the loader)
     d["queue"].pop(0)
     full = move_s(by[i], items[i]["deck"], rng) * _pace(st)
     d["next"] = {"id": i, "full": full, "ready_at": st["t"] + INSIDE_AT.get(name, INSIDE_AT_LOWER) * full}
     trace(st, "staged", id=i, door=name, behind=j["id"], full=round(full), ready_at=round(d["next"]["ready_at"], 1))
     ev.append(("load", "%s ON THE LOADER, RAISED TO THE %s (%s STILL MOVING IN)" % (i, DOOR_NAMES[name], j["id"])))
+
+
+def _weigh_in(ac, result, st, by, rng, ev, i):
+    """(Mats) the ground crew's look at a ULD as it reaches the door: mostly heavier than the paperwork says, now and
+    then -- an LMC. Too heavy for its place (its position's limit, its ULD's rating): the crew is asked, leave it
+    behind or abort (psxhacks' campaign, seeds 35/153: SARC1 weighed 18,330 kg went to GL+HL anyway, 9,165 kg a
+    position over the wing where the limit is 8,210 -- staged on the loader, the check was missed). True if asked."""
+    if rng.random() >= _odds(st, "WEIGHT_OFF"):
+        st["kg"][i] = st["kg"].get(i, by[i]["kg"])
+        return False
+    f = rng.uniform(0.05, 0.20) if rng.random() < 0.75 else -rng.uniform(0.03, 0.08)
+    st["kg"][i] = int(round(by[i]["kg"] * (1 + f) / 10) * 10)
+    diff = st["kg"][i] - by[i]["kg"]
+    st["lmc"].append({"id": i, "kg": diff, "why": "WEIGHT"})
+    ev.append(("lmc", "GROUND CREW: %s %s -- WEIGHED %s KG, NOT %s AS DECLARED (LMC %+d KG)" % (
+        i, "LOOKS HEAVY" if diff > 0 else "SEEMS LIGHT", "{:,}".format(st["kg"][i]), "{:,}".format(by[i]["kg"]), diff)))
+    over = _limit_issue(ac, result, by, i, st["kg"][i])
+    if not over or st["decision"]:
+        return False
+    st["decision"] = {"kind": "overweight", "id": i, "why": over,
+                      "text": "%s WEIGHS %s KG: %s AT %s. LEAVE IT BEHIND, OR ABORT?" % (
+                          i, "{:,}".format(st["kg"][i]), over, "+".join(result["placed"][i]["positions"])),
+                      "options": ["leave", "abort"]}
+    ev.append(("decision", st["decision"]["text"]))
+    return True
 
 
 def _arrived(st, i):
