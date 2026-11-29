@@ -862,7 +862,7 @@ class WebUI:  # pylint: disable=too-many-public-methods
         cargo = loading._cargo(st, items)  # pylint: disable=protected-access
         zw, za = balance.weigh(ac, cargo, 0)
         fuel = st.get("sheet_fuel", plan["fuel_planned"])
-        tw, ta = balance.weigh_psx(ac, cargo, fuel)
+        tw, ta = balance.weigh_psx(ac, cargo, fuel, st.get("sheet_tanks"))
         decks = {"main": 0, "FWD": 0, "AFT": 0, "BULK": 0}
         for i in rep["aboard"]:
             decks[res["placed"][i]["deck"]] += rep["kg"][i]

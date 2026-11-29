@@ -2033,7 +2033,7 @@ def loadsheet(ac, plan, result, st, tail="", when="", unit="kg"):
     U, u = unit.upper(), (lambda kg: "{:,}".format(_ac.in_unit(kg, unit)))     # (Mats: kg or lb)
     items = _items(result, plan)
     fuel = st.get("sheet_fuel", plan["fuel_planned"])           # (the fuel really on board when it's known)
-    tw, ta = balance.weigh_psx(ac, _cargo(st, items), fuel)        # (as PSX's FMC sees it)
+    tw, ta = balance.weigh_psx(ac, _cargo(st, items), fuel, st.get("sheet_tanks"))   # (as PSX's FMC sees it)
     lines = ["LOADSHEET FINAL", "%s %s B744F %s" % (plan.get("flight") or "", plan.get("route") or "", tail),
              "PAYLOAD  %7s %s  ULD %d" % (u(w["payload_kg"]), U, len(st["aboard"])),
              ] + (["SUPRNMRY %d (%s %s, IN THE ZFW)" % (plan["suprnmry"], u(plan["suprnmry"] * 100), U)]

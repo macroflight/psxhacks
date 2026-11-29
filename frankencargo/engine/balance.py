@@ -79,14 +79,16 @@ def weigh(ac, cargo, fuel):
     return w, m / w
 
 
-def weigh_psx(ac, cargo, fuel):
+def weigh_psx(ac, cargo, fuel, tanks=None):
     """(weight kg, CG arm) as PSX -- and so its FMC, for the take-off trim -- works it out: the ZFW CG plus the fuel's
     shift (fuel_shift). For the take-off CG and its limits; the ground checks (nose gear, tail tip) stay physical
-    (weigh): PSX's shift doesn't depend on the weight, the real aircraft's balance does, and PSX never tips."""
+    (weigh): PSX's shift doesn't depend on the weight, the real aircraft's balance does, and PSX never tips. tanks
+    ({tank: kg}, PSX's own when known): the shift from where the fuel really is, not the fill order's model
+    (psxhacks, MACRO 2026-11-29: reserves full and M2/M3 70 % -- the model put 1.7 % MAC forward of PSX's TOW CG)."""
     zw, zarm = weigh(ac, cargo, 0)
     if fuel <= 0:
         return zw, zarm
-    return zw + fuel, ac.arm_of_pct(ac.pct_mac(zarm) + fuel_shift(ac, fuel_tanks(ac, fuel)))
+    return zw + fuel, ac.arm_of_pct(ac.pct_mac(zarm) + fuel_shift(ac, tanks or fuel_tanks(ac, fuel)))
 
 
 def nose_gear_kg(ac, w, arm):

@@ -831,6 +831,11 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         kg = (st.get("fuel") or {}).get("kg")
         if kg is not None:
             st["sheet_fuel"] = int(round(kg / 100) * 100)
+            # (Flight Centre ce5938a, MACRO) and where PSX has it, tank by tank: the TOW CG from
+            # that, not the fill order's model (the simulated aircraft's tanks are the model anyway)
+            tanks = None if getattr(self.link, "simulated", False) else self.link.state.fuel_kg
+            if tanks and sum(tanks.values()) > 0:
+                st["sheet_tanks"] = {t: round(v) for t, v in tanks.items()}
         tail = self.link.state.tail_number or self.trip.data["aircraft"]["tail"]
         self._print(loading.loadsheet(ac, f["plan"], f["result"], st, tail or "",
                                       time.strftime("%H%MZ", time.gmtime()),

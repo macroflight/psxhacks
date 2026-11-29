@@ -82,6 +82,18 @@ class TestBalance(unittest.TestCase):
         for kg, psx in ((10000, 0.5), (30000, 1.6), (60000, 2.8), (100000, 1.7), (140000, -0.6)):
             self.assertAlmostEqual(balance.fuel_shift(AC, balance.fuel_tanks(AC, kg)), psx, delta=0.15)
 
+    def test_tow_cg_from_psxs_own_tanks(self):
+        # (psxhacks, MACRO 2026-11-29) ZFW CG 26.0, 87.8 t with the reserves full and M2/M3 at 70 %: PSX's TrueCg 29.7;
+        # the fill order's model (reserves last) said 28.0 -- with PSX's tanks the TOW CG is PSX's
+        tanks = {"M1": 13287, "M4": 13287, "M2": 26597, "M3": 26597, "R2": 4005, "R3": 4005, "CWT": 0}
+        cargo = [(100000, AC.arm_of_pct(26.0))]
+        zw, za = balance.weigh(AC, cargo, 0)
+        cargo = [(100000, AC.arm_of_pct(26.0) + (AC.arm_of_pct(26.0) - za) * zw / 100000)]   # (ZFW CG 26.0 exactly)
+        _, ta = balance.weigh_psx(AC, cargo, 87778, tanks)
+        self.assertAlmostEqual(AC.pct_mac(ta), 29.75, delta=0.1)
+        _, tm = balance.weigh_psx(AC, cargo, 87778)
+        self.assertAlmostEqual(AC.pct_mac(tm), 28.0, delta=0.1)
+
     def test_psx_fuel_shifts(self):
         # (psxhacks' stack, 2026-11-27) PSX's CG with fuel: ZFW CG + a shift per tank group, whatever the ZFW CG
         ftech1 = {"M1": 13287, "M4": 13287, "M2": 38128, "M3": 38128, "R2": 4005, "R3": 4005, "CWT": 15847}
