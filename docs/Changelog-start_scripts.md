@@ -1,5 +1,11 @@
 # start_scripts changelog
 
+## 1.17.2 (2026-11-29)
+
+- The override example no longer suggests FrankenPush's
+  `--allow-cargo-loading` (Flight Centre's Cargo is retired; frankencargo
+  loads PSX).
+
 ## 1.17.1 (2026-11-29)
 
 - **Fix: `restart_frankencargo.ps1` run by hand connected FrankenCargo to

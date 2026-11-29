@@ -1,6 +1,6 @@
 # frankencargo changelog
 
-## Unreleased
+## 0.3.0 (2026-11-29)
 
 - A preset on a leg with cargo already aboard keeps to its 35-second
   planning limit (it could take over a minute).

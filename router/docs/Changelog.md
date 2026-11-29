@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.45.1 (2026-11-29)
 
 - frankencargo and frankenpush no longer get every `addon=FRANKENCARGO`
   message twice (a client that subscribes to the router's FRDP messages

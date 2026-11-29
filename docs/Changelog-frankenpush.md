@@ -1,6 +1,6 @@
 # frankenpush changelog
 
-## Unreleased
+## 1.11.0 (2026-11-29)
 
 - **Flight Centre's Cargo is retired: frankencargo loads PSX.**
   frankenpush no longer sets PSX's zero fuel weight, CG and cargo doors

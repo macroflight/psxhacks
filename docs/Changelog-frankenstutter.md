@@ -1,6 +1,6 @@
 # frankenstutter changelog
 
-## Unreleased
+## 0.2.1 (2026-11-29)
 
 - **PresentMon starts even when an old trace session is stuck.** After
   frankenstutter stopped abruptly, its leftover PresentMon session could
