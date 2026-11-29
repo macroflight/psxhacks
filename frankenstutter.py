@@ -28,6 +28,7 @@ Stutter = a picture held on screen at least --small-ms (default 30 ms: one misse
 60 Hz) and at least --factor times the recent median; medium from --medium-ms (60), major from
 --major-ms (150).
 """
+# pylint: disable=too-many-lines
 import argparse
 import bisect
 import collections
@@ -302,14 +303,43 @@ def presentmon_thread(state: State, exe: str, process_names, out_dir: str) -> No
             state.pm_status = ("ended: " + " | ".join(other[-3:]))[:300] if other else "ended"
         if any("access" in o.lower() and "denied" in o.lower() for o in other) or \
                 any("administrator" in o.lower() or "elevat" in o.lower() for o in other):
-            msg = ("not allowed to trace frames: once, as administrator, run: net localgroup "
-                   '"Performance Log Users" %USERNAME% /add (then sign out and in), or run '
-                   "frankenstutter as administrator; using SimConnect frames meanwhile")
+            msg = ("not allowed to trace frames (PresentMon says: " + " | ".join(other[-3:])[:300] +
+                   "). " + perflog_advice() + " Using SimConnect frames meanwhile.")
             print("  PresentMon " + msg, flush=True)
             with state.lock:
                 state.pm_status = msg
             return   # no point retrying; the SimConnect fallback carries on
         state.stop.wait(5.0)
+
+
+def perflog_advice():
+    """Return what to do about PresentMon's missing rights, from what Windows says about this user.
+
+    (Mats 2026-11-29) The old advice's %USERNAME% doesn't work in PowerShell, and being added to the
+    group only counts after signing out and in: say which of these it is.
+    """
+    user = os.environ.get("USERNAME") or "your-user-name"
+    try:
+        groups = subprocess.run(["whoami", "/groups"], capture_output=True, text=True, timeout=10,
+                                check=False, creationflags=NO_WINDOW).stdout
+    except (OSError, subprocess.SubprocessError):
+        groups = ""
+    if "S-1-5-32-559" in groups:            # (Performance Log Users, in this sign-in's token)
+        return ("You are in Performance Log Users already, so that's not it: an older PresentMon "
+                "session started as administrator may be in the way (restart Windows, or run "
+                "frankenstutter once as administrator).")
+    try:
+        members = subprocess.run(["net", "localgroup", "Performance Log Users"],
+                                 capture_output=True, text=True, timeout=10, check=False,
+                                 creationflags=NO_WINDOW).stdout
+    except (OSError, subprocess.SubprocessError):
+        members = ""
+    if user.lower() in members.lower().split():
+        return (f"{user} is in Performance Log Users, but that only counts after signing out of "
+                "Windows and in again (or a restart).")
+    return (f'Once, in a PowerShell or command prompt run as administrator: net localgroup '
+            f'"Performance Log Users" {user} /add -- then sign out of Windows and in again. '
+            "Or run frankenstutter as administrator.")
 
 
 # --------------------------------------------------------------------------- SimConnect

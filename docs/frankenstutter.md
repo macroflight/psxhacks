@@ -32,11 +32,19 @@ It changes nothing in MSFS or in PSX: it only watches.
 PresentMon needs to be allowed to trace: either run frankenstutter as
 administrator, or (better, once) add your Windows user to the
 **Performance Log Users** group in an administrator Command Prompt, then
-sign out and in:
+sign out of Windows and in again (the group only counts from the next
+sign-in):
 
 ```text
 net localgroup "Performance Log Users" %USERNAME% /add
 ```
+
+In PowerShell `%USERNAME%` isn't replaced: write your user name instead
+(or `$env:USERNAME`). If PresentMon still isn't allowed, frankenstutter
+shows what PresentMon said and checks which case it is: not in the group
+yet, in the group but not signed in again since, or in the group already
+(then an older PresentMon session started as administrator may be in the
+way: restart Windows, or run frankenstutter once as administrator).
 
 Without PresentMon (not found or not allowed, or no frames from it for 5
 seconds) frankenstutter uses SimConnect's frame events instead: it still sees the longer stutters, but
