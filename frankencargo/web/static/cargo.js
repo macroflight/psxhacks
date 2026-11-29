@@ -1135,23 +1135,32 @@
                     accept: "Accept them", decline: "Decline", continue: "Continue with the new fuel",
                     fuel_back: "Change the fuel back", offload: "Offload selected", abort: "Abort loading"};
   // (Mats 2026-11-29) the question as a popup that must be answered; the countdown to the safe choice
-  var decDeadline = null, decSafe = null, offHome = null;
+  var decDeadline = null, decSafe = null, homes = {};
+  // (Mats 2026-11-29) one popup for whatever the crew is asked: a ground crew question, the inspection's
+  // findings, the captain's loadsheet -- each with the 5-minute countdown to its safe answer
+  function borrow(el, slot, want) {
+    if (!el) return;
+    if (want && el.parentNode !== slot) { homes[el.id || el.className] = {parent: el.parentNode, next: el.nextSibling}; slot.appendChild(el); }
+    else if (!want && el.parentNode === slot) { var h0 = homes[el.id || el.className]; if (h0) h0.parent.insertBefore(el, h0.next); }
+  }
+  var ASK_SAFE = {fix: "Ask the ground crew to fix them all", accept: "Accept the loadsheet for the captain"};
   function renderDecisionModal(live) {
-    var open = !!(live && live.decision);
+    var ask = live && live.ask, kind = ask ? ask.kind : (live && live.decision ? "decision" : null);
+    var open = !!kind && !(kind === "decision" && !live.decision);
     if (!CFG.monitor) {
       $("cg-decmodal").hidden = !open;
-      // the offload list comes into the popup while "offload" is one of the answers
-      var off = document.querySelector(".cg-offload");
-      var wantOff = open && live.decision.options.indexOf("offload") >= 0;
-      if (off && wantOff && off.parentNode !== $("cg-offslot")) {
-        offHome = {parent: off.parentNode, next: off.nextSibling};
-        $("cg-offslot").appendChild(off);
-      } else if (off && !wantOff && offHome && off.parentNode === $("cg-offslot")) {
-        offHome.parent.insertBefore(off, offHome.next);
-      }
+      $("cg-dectitle").textContent = {inspection: "The crew's cargo inspection found something",
+                                      loadsheet: "The loadsheet is ready"}[kind] || "The ground crew asks";
+      $("cg-decslot").hidden = kind !== "decision";
+      $("cg-sheetask").hidden = kind !== "loadsheet";
+      // the offload list comes into the popup while "offload" is one of the answers, the inspection while it's asked
+      borrow(document.querySelector(".cg-offload"), $("cg-offslot"),
+             open && kind === "decision" && live.decision.options.indexOf("offload") >= 0);
+      borrow($("cg-inspect"), $("cg-offslot"), open && kind === "inspection");
+      $("b-sheetopen").href = CFG.base + "/loadsheet/" + S.plan_id;
     }
-    decDeadline = open && live.decision_left_s != null ? Date.now() + live.decision_left_s * 1000 : null;
-    decSafe = open ? live.decision_safe : null;
+    decDeadline = open && ask && ask.left_s != null ? Date.now() + ask.left_s * 1000 : null;
+    decSafe = open && ask ? ask.safe : null;
     tickDecision();
   }
   function tickDecision() {
@@ -1160,7 +1169,8 @@
     if (decDeadline == null || !decSafe) { el.textContent = ""; return; }
     var s = Math.max(0, Math.round((decDeadline - Date.now()) / 1000));
     el.textContent = "No answer in " + Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2) +
-      ": the loadmaster chooses \u201c" + (DEC_LABELS[decSafe] || decSafe) + "\u201d (never an abort).";
+      ": the loadmaster " + (ASK_SAFE[decSafe] ? "will " + ASK_SAFE[decSafe].charAt(0).toLowerCase() + ASK_SAFE[decSafe].slice(1) + "." :
+      "chooses \u201c" + (DEC_LABELS[decSafe] || decSafe) + "\u201d (never an abort).");
   }
   setInterval(tickDecision, 1000);
 
@@ -1535,6 +1545,10 @@
     $("cg-legsx").addEventListener("click", closeLegs);
     $("cg-legs").addEventListener("click", function (ev) { if (ev.target === $("cg-legs")) closeLegs(); });
     document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") closeLegs(); });
+    $("b-sheetaccept").addEventListener("click", function () {
+      request("POST", "/loadsheet/" + S.plan_id + "/accept", {}).then(function () { reload(false); })
+        .catch(function () { reload(false); });
+    });
     // (Mats 2026-11-29) the Documents popup: the LIR, loadsheet and unloading report that exist
     var closeDocs = function () { $("cg-docs").hidden = true; };
     $("b-docs").addEventListener("click", function () { $("cg-docs").hidden = false; });

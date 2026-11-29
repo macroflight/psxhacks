@@ -69,11 +69,13 @@ SAFE_ORDER = {"delayed": ("last", "wait", "leave"), "stuck": ("leave", "wait"),
               "fuel": ("continue", "fuel_back"), "no_show": ("wait", "leave")}
 
 
-def _decision_left(st):
-    """Return the seconds until the pending question gets its safe choice, or None."""
-    if not (st.get("decision") and st.get("decision_since")):
+def _ask_view(top, st):
+    """Return what the crew is asked, for the page's popup: {kind, safe, left_s}, or None."""
+    ask = st.get("ask") if st.get("decision") else top.get("ask")
+    if not ask:
         return None
-    return max(0, round(DECISION_TIMEOUT_S - (time.time() - st["decision_since"])))
+    return {"kind": ask.get("kind"), "safe": ask.get("safe"),
+            "left_s": max(0, round(DECISION_TIMEOUT_S - (time.time() - ask["since"])))}
 
 
 def safe_choice(dec):
@@ -607,6 +609,12 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
                     self._tick_live(now)
                 except Exception:  # pylint: disable=broad-exception-caught
                     log.exception("frankencargo: the loading's tick failed")
+            try:
+                self._ask_timeout()
+            except LoaderError as e:
+                log.warning("frankencargo: the safe answer couldn't be given: %s", e)
+            except Exception:  # pylint: disable=broad-exception-caught
+                log.exception("frankencargo: the 5-minute timeout failed")
             self.trip.save_due()
 
     def _watch_tick(self, now):  # pylint: disable=too-many-branches
@@ -707,40 +715,83 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         stamps = [now] * pre + [now - (st["t"] - t) / max(1, st["speed"])
                                 for t in st.get("_ev_times") or []]
         self._handle(live, ev, stamps)
-        if why is None:
-            self._decision_timeout(live, f, ac)
-        elif st.get("decision_since"):
-            st["decision_since"] = time.time()      # (paused: the 5 minutes start again after it)
+        if why is not None and (st.get("ask") or {}).get("since"):
+            st["ask"]["since"] = time.time()        # (paused: the 5 minutes start again after it)
 
-    def _decision_timeout(self, live, f, ac):
-        """Give an unanswered question its safe choice after DECISION_TIMEOUT_S (never an abort).
+    def _asking(self):
+        """Return (leg, the state holding the timer, what is asked) for the crew, or None.
 
-        (Mats 2026-11-29) Real time, at any speed, so the loading doesn't wait for ever.
+        What is asked: ("decision", key, safe choice), ("inspection", key, "fix") or
+        ("loadsheet", key, "accept") -- a ground crew question, inspection findings still open,
+        or an issued loadsheet the captain hasn't accepted.
         """
-        st = live["st"]
+        if self.live is not None:
+            leg, st = self.live["leg"], self.live["st"]
+            top = self.live["parent"] or st
+        elif self.watch is not None:
+            leg = self.watch["leg"]
+            st = top = self.flight(leg).get("loading")
+        else:
+            return None
+        if not st:
+            return None
+        f = self.flight(leg)
         dec = st.get("decision")
-        if not dec:
-            st.pop("decision_key", None)
-            st.pop("decision_since", None)
+        if dec:
+            return leg, st, ("decision", f"d|{dec.get('kind')}|{dec.get('id')}|{dec.get('text')}",
+                             safe_choice(dec))
+        ins = top.get("inspection") or {}
+        open_ = sorted(x.get("id", "") for x in ins.get("findings", []) if x.get("state") == "open")
+        if open_ and not top.get("unload"):
+            return leg, top, ("inspection", "i|" + ",".join(open_), "fix")
+        sheet = top.get("sheet") or {}
+        if not top.get("unload") and loadsheet_issued(f, top) and not sheet.get("accepted_by"):
+            return leg, top, ("loadsheet", f"s|{sheet.get('edition', 1)}", "accept")
+        return None
+
+    def _ask_timeout(self):
+        """(Mats 2026-11-29) Give what the crew is asked its safe answer after DECISION_TIMEOUT_S.
+
+        Real time, at any speed (restarted after a pause): a question gets its safe choice --
+        never an abort --, open inspection findings are sent to be fixed, an issued loadsheet is
+        accepted for the captain.
+        """
+        asking = self._asking()
+        holders = []
+        if self.live is not None:
+            holders += [self.live["st"], self.live["parent"] or {}]
+        if self.watch is not None:
+            holders.append(self.flight(self.watch["leg"]).get("loading") or {})
+        for h in holders:              # (what's no longer asked: its popup and countdown go)
+            if h.get("ask") and (asking is None or h is not asking[1]):
+                h.pop("ask", None)
+        if asking is None:
             return
-        key = f"{dec.get('kind')}|{dec.get('id')}|{dec.get('text')}"
-        if st.get("decision_key") != key:
-            st["decision_key"], st["decision_since"] = key, time.time()
+        leg, holder, (kind, key, safe) = asking
+        ask = holder.get("ask") or {}
+        if ask.get("key") != key:
+            holder["ask"] = {"key": key, "since": time.time(), "kind": kind, "safe": safe}
             return
-        if time.time() - st["decision_since"] < DECISION_TIMEOUT_S:
+        if time.time() - ask["since"] < DECISION_TIMEOUT_S or safe is None:
             return
-        choice = safe_choice(dec)
-        st.pop("decision_key", None)
-        st.pop("decision_since", None)
-        if choice is None:
-            return
-        what = CHOICE_WORDS.get(choice, choice.upper())
-        what += f" ({dec['id']})" if dec.get("id") else ""
+        holder.pop("ask", None)
         mins = DECISION_TIMEOUT_S // 60
-        ev = [("info", f"NO ANSWER FOR {mins} MINUTES: THE LOADMASTER CHOSE {what}")]
-        ev += loading.decide(ac, f["plan"], f["result"], st, choice, live["rng"], None)
-        self.trip.note_changes(live["leg"], "LOADMASTER", [f"no answer in time: {choice}"])
-        self._handle(live, ev)
+        by = "LOADMASTER (NO ANSWER)"
+        if kind == "decision":
+            dec = holder.get("decision") or {}
+            what = CHOICE_WORDS.get(safe, safe.upper())
+            what += f" ({dec['id']})" if dec.get("id") else ""
+            self.trip.log(leg, "info", f"NO ANSWER FOR {mins} MINUTES: THE LOADMASTER CHOSE {what}")
+            self.act(leg, safe, by)
+        elif kind == "inspection":
+            self.trip.log(leg, "info", f"NO ANSWER FOR {mins} MINUTES: THE GROUND CREW IS ASKED "
+                                       "TO FIX THE INSPECTION'S FINDINGS")
+            self.act(leg, "fix", by)
+        else:
+            self.trip.log(leg, "info", f"NO ANSWER FOR {mins} MINUTES: LOADSHEET ACCEPTED FOR THE "
+                                       "CAPTAIN")
+            self.accept_sheet(leg, "LOADMASTER FOR THE CAPTAIN")
+        self.trip.note_changes(leg, "LOADMASTER", [f"no answer in time: {kind} -> {safe}"])
 
     def _handle(self, live, ev,  # pylint: disable=too-many-branches,too-many-statements
                 stamps=None):
@@ -1089,8 +1140,7 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         return {"leg": live["leg"], "phase": st["phase"], "t": round(st["t"]),
                 "speed": st["speed"],
                 "decision": st["decision"], "hold": st.get("hold"),
-                "decision_left_s": _decision_left(st),
-                "decision_safe": safe_choice(st["decision"]) if st.get("decision") else None,
+                "ask": _ask_view(live.get("parent") or st, st),
                 "doors": {d: {"state": x["state"], "loader": x["loader"],
                               "broken_s": _wall(max(0, x["broken"]["until"] - st["t"]), st)
                               if x.get("broken") else None,

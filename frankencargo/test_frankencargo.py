@@ -318,31 +318,63 @@ class TestQuestionTimeout(unittest.TestCase):
         self.assertEqual(sc({"kind": "stuck", "options": ["wait", "offload", "abort"]}), "wait")
         self.assertIsNone(sc({"kind": "stuck", "options": ["offload", "abort"]}))
 
-    def test_timeout_takes_the_safe_choice(self):
-        """Counted from when the question is first seen; then decided and logged."""
+    def _ld(self, st, status="loading"):
         t = trip_mod.Trip(trip_mod.new_trip("ESSA-EHAM"))
         ld = loader_mod.Loader(t, links.VirtualLink())
         f = planned(t, 1, [pmc(1)])
+        f["status"] = status
+        ld.live = {"leg": 1, "st": st, "parent": None, "rng": random.Random(1)}
+        return ld
+
+    def _run(self, ld, at):
+        with mock.patch.object(ld, "act") as act, mock.patch.object(ld, "accept_sheet") as acc, \
+                mock.patch("time.time", return_value=at):
+            ld._ask_timeout()  # pylint: disable=protected-access
+        return act, acc
+
+    def test_timeout_takes_the_safe_choice(self):
+        """Counted from when the question is first seen (real time); then the safe answer."""
         st = {"decision": {"kind": "overweight", "id": "P01", "text": "P01 WEIGHS ...",
                            "options": ["leave", "abort"]}}
-        live = {"leg": 1, "st": st, "rng": random.Random(1)}
-        ac = aircraft.for_plan(f["plan"])
-        with mock.patch.object(loading, "decide", return_value=[]) as decide, \
-                mock.patch.object(ld, "_handle") as handle, \
-                mock.patch("time.time", return_value=1000.0):
-            ld._decision_timeout(live, f, ac)  # pylint: disable=protected-access
-            self.assertEqual(st["decision_since"], 1000.0)
-        with mock.patch.object(loading, "decide", return_value=[]) as decide, \
-                mock.patch.object(ld, "_handle") as handle, \
-                mock.patch("time.time", return_value=1000.0 + loader_mod.DECISION_TIMEOUT_S - 1):
-            ld._decision_timeout(live, f, ac)  # pylint: disable=protected-access
-            decide.assert_not_called()
-        with mock.patch.object(loading, "decide", return_value=[]) as decide, \
-                mock.patch.object(ld, "_handle") as handle, \
-                mock.patch("time.time", return_value=1000.0 + loader_mod.DECISION_TIMEOUT_S):
-            ld._decision_timeout(live, f, ac)  # pylint: disable=protected-access
-            self.assertEqual(decide.call_args[0][4], "leave")
-            self.assertIn("NO ANSWER FOR 5 MINUTES", handle.call_args[0][1][0][1])
+        ld = self._ld(st)
+        act, _ = self._run(ld, 1000.0)
+        act.assert_not_called()
+        self.assertEqual((st["ask"]["since"], st["ask"]["safe"]), (1000.0, "leave"))
+        act, _ = self._run(ld, 1000.0 + loader_mod.DECISION_TIMEOUT_S - 1)
+        act.assert_not_called()
+        act, _ = self._run(ld, 1000.0 + loader_mod.DECISION_TIMEOUT_S)
+        act.assert_called_once_with(1, "leave", "LOADMASTER (NO ANSWER)")
+        self.assertIn("NO ANSWER FOR 5 MINUTES", ld.trip.flight(1)["events"][-1]["text"])
+
+    def test_inspection_findings_get_fixed(self):
+        """Open findings nobody acts on are sent to the ground crew to fix."""
+        st = {"phase": "done", "inspection": {"findings": [{"id": "P01", "state": "open"}]}}
+        ld = self._ld(st)
+        self._run(ld, 1000.0)
+        self.assertEqual(st["ask"]["kind"], "inspection")
+        act, _ = self._run(ld, 1000.0 + loader_mod.DECISION_TIMEOUT_S)
+        act.assert_called_once_with(1, "fix", "LOADMASTER (NO ANSWER)")
+
+    def test_loadsheet_accepted_for_the_captain(self):
+        """An issued loadsheet nobody accepts is accepted for the captain."""
+        st = {"phase": "done"}
+        ld = self._ld(st, status="done")
+        with mock.patch.object(loader_mod, "loadsheet_issued", return_value=True):
+            self._run(ld, 1000.0)
+            self.assertEqual(st["ask"]["kind"], "loadsheet")
+            _, acc = self._run(ld, 1000.0 + loader_mod.DECISION_TIMEOUT_S)
+        acc.assert_called_once_with(1, "LOADMASTER FOR THE CAPTAIN")
+
+    def test_answered_question_clears_its_countdown(self):
+        """Once nothing is asked any more, the popup's countdown goes."""
+        st = {"decision": {"kind": "stuck", "id": "P01", "text": "...",
+                           "options": ["wait", "abort"]}}
+        ld = self._ld(st)
+        self._run(ld, 1000.0)
+        self.assertIn("ask", st)
+        st["decision"] = None
+        self._run(ld, 1001.0)
+        self.assertNotIn("ask", st)
 
 
 class TestStandby(unittest.TestCase):

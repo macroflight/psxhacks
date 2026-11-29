@@ -225,9 +225,15 @@
   <!-- (Mats 2026-11-29) the ground crew's question: answer it before anything else; after 5 minutes
        the loadmaster takes the safe choice (never an abort) -->
   <div id="cg-decmodal" class="cg-uldpop cg-decmodal" hidden><div class="cg-uldbox cg-decbox" role="alertdialog" aria-modal="true">
-    <h2>The ground crew asks</h2>
+    <h2 id="cg-dectitle">The ground crew asks</h2>
     <div id="cg-decslot"></div>
     <div id="cg-offslot"></div>
+    <div id="cg-sheetask" hidden>
+      <p>The final loadsheet is issued. The captain checks it against the fuel on board, the flight plan and the NOTOC,
+        and accepts it.</p>
+      <a id="b-sheetopen" class="cg-btn" target="_blank">Open the loadsheet</a>
+      <button id="b-sheetaccept" class="cg-go">Accept loadsheet (captain)</button>
+    </div>
     <p id="cg-deccount" class="cg-deccount"></p>
   </div></div>
   <div id="cg-legs" class="cg-uldpop" hidden><div class="cg-uldbox cg-legbox" role="dialog" aria-modal="true">
