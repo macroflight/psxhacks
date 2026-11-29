@@ -1535,7 +1535,7 @@
       var list = $("cg-leglist");
       list.innerHTML = "";
       (CFG.legs || []).forEach(function (l) {
-        var a = h("a", {href: "/leg/" + l.leg, "class": "cg-legitem" + (l.leg === CFG.flight_id ? " cur" : "")},
+        var a = h("a", {href: (CFG.root || "") + "/leg/" + l.leg, "class": "cg-legitem" + (l.leg === CFG.flight_id ? " cur" : "")},
                   "Leg " + l.leg + ": " + l.route.replace("-", " - ") + (l.callsign ? " · " + l.callsign : "") +
                   " · " + ({draft: "planning", finished: "plan finished", loading: "loading", done: "loaded"}[l.status] || l.status));
         list.appendChild(a);

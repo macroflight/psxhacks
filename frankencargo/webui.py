@@ -51,11 +51,11 @@ FILL = "fill"           # "Fill with general cargo": the loads kept, the room le
 MAX_BODY = 4 * 1024 * 1024
 
 
-def _jinja():
+def _jinja(root=""):
     import jinja2  # pylint: disable=import-outside-toplevel
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(TEMPLATES),
                              autoescape=jinja2.select_autoescape(["html"]))
-    env.globals["path_prefix"] = ""
+    env.globals["path_prefix"] = root
     env.globals["static_version"] = lambda name: str(
         int(os.path.getmtime(os.path.join(STATIC, name))))
     return env
@@ -103,10 +103,15 @@ class WebUI:  # pylint: disable=too-many-public-methods
     app: the running Cargo instance -- trip, loader, links.
     """
 
-    def __init__(self, app):
-        """Serve app (frankencargo.App: .trip, .loader, .link, .role(), .readonly(), ...)."""
+    def __init__(self, app, root=""):
+        """Serve app (frankencargo.App: .trip, .loader, .link, .role(), .readonly(), ...).
+
+        root: where the pages are mounted (Flight Centre mounts a Trip's under its own path,
+        2026-11-29); every link, form and redirect starts with it.
+        """
         self.app = app
-        self.env = _jinja()
+        self.root = root.rstrip("/")
+        self.env = _jinja(self.root)
 
     # -- plumbing ----------------------------------------------------------------------------
 
@@ -262,10 +267,10 @@ class WebUI:  # pylint: disable=too-many-public-methods
 
     def config(self, leg, monitor=False):
         """Return the leg page script's configuration (with the state)."""
-        base = f"/leg/{leg:d}"
-        return {"base": base, "layout": "/layout.json",
+        base = f"{self.root}/leg/{leg:d}"
+        return {"base": base, "layout": f"{self.root}/layout.json", "root": self.root,
                 "mode": "virtual" if getattr(self.app.link, "simulated", False) else "sim",
-                "templates": [], "list": "", "speeds": list(loading.SPEEDS),
+                "templates": [], "list": self.root, "speeds": list(loading.SPEEDS),
                 "teams": list(loading.TEAMS),
                 "presets": dict(model.preset_names(), **model.RANDOM_SIZES, **{MATCH: MATCH_TEXT}),
                 "codes": list(model.CODES),
@@ -288,7 +293,7 @@ class WebUI:  # pylint: disable=too-many-public-methods
 
     async def index(self, _request):
         """Redirect to the current leg."""
-        raise web.HTTPFound(f"/leg/{self.trip.current_leg():d}")
+        raise web.HTTPFound(f"{self.root}/leg/{self.trip.current_leg():d}")
 
     async def election(self, _request):
         """Serve the election page."""
@@ -432,13 +437,14 @@ class WebUI:  # pylint: disable=too-many-public-methods
             kept = await asyncio.to_thread(self.app.standby_activate, form.get("force") == "1")
         except trip_mod.TripError as e:
             raise web.HTTPConflict(text=str(e)) from e
-        raise web.HTTPFound("/trip?" + urllib.parse.urlencode({"kept": kept}) if kept else "/trip")
+        raise web.HTTPFound(self.root + ("/trip?" + urllib.parse.urlencode({"kept": kept})
+                                         if kept else "/trip"))
 
     async def standby_discard(self, _request):
         """Empty the standby slot."""
         self.need_writer()
         await asyncio.to_thread(self.app.standby_discard)
-        raise web.HTTPFound("/trip")
+        raise web.HTTPFound(self.root + "/trip")
 
     async def trip_new(self, request):
         """Start a new Trip from the posted form."""
@@ -461,7 +467,8 @@ class WebUI:  # pylint: disable=too-many-public-methods
         except trip_mod.TripError as e:
             raise web.HTTPConflict(text=str(e)) from e
         # (the copy kept: said on the Trip page it returns to -- a passive one's too)
-        raise web.HTTPFound("/trip?" + urllib.parse.urlencode({"kept": kept}) if kept else "/trip")
+        raise web.HTTPFound(self.root + ("/trip?" + urllib.parse.urlencode({"kept": kept})
+                                         if kept else "/trip"))
 
     async def trip_download(self, _request):
         """Return the Trip as a JSON file download (a descriptive name: route, how far, when)."""
@@ -781,7 +788,7 @@ class WebUI:  # pylint: disable=too-many-public-methods
              if str(form.get(k) or "").strip()}
         # (a refusal: 409, its reason)
         await self.run(self._set_aircraft, d, self.user(request))
-        raise web.HTTPFound("/trip")
+        raise web.HTTPFound(self.root + "/trip")
 
     def _set_aircraft(self, body, by):
         """Set the aircraft (a leg's page or the Trip page); return the legs back to draft."""

@@ -511,6 +511,35 @@ class FakeApp:  # pylint: disable=too-few-public-methods,too-many-instance-attri
         return "/kept/old.json" if busy else None
 
 
+class TestWebUnderARoot(AioHTTPTestCase):
+    """Mounted under a path (Flight Centre's Cargo page): the links and redirects keep it."""
+
+    ROOT = "/cargo/trip/7"
+
+    async def get_application(self):
+        """Make the web app around a FakeApp, mounted under ROOT."""
+        self.fake = FakeApp()  # pylint: disable=attribute-defined-outside-init
+        ui = WebUI(self.fake, root=self.ROOT)
+        sub = web.Application()
+        sub.add_routes(ui.routes())
+        app = web.Application()
+        app.add_subapp(self.ROOT, sub)
+        return app
+
+    async def test_links_and_redirects_carry_the_root(self):
+        """The index goes to ROOT/leg/1; the links and the script's paths start with ROOT."""
+        r = await self.client.get(self.ROOT + "/", allow_redirects=False)
+        self.assertEqual(r.headers["Location"], self.ROOT + "/leg/1")
+        page = await (await self.client.get(self.ROOT + "/trip")).text()
+        self.assertIn(f'href="{self.ROOT}/leg/1"', page)
+        self.assertIn(f'action="{self.ROOT}/trip/new"', page)
+        leg = await (await self.client.get(self.ROOT + "/leg/1")).text()
+        self.assertIn(f'"base": "{self.ROOT}/leg/1"', leg)
+        self.assertIn(f'{self.ROOT}/static/cargo.js', leg)
+        r = await self.client.post(self.ROOT + "/trip/standby/discard", allow_redirects=False)
+        self.assertEqual(r.headers["Location"], self.ROOT + "/trip")
+
+
 class TestWeb(AioHTTPTestCase):
     """The page's calls: state, a preset, finishing, the Trip file."""
 
