@@ -29,9 +29,11 @@ lint: venv unittests tomlcheck markdownlint pylint configlint pycodestyle pydocs
 
 venv: $(LINTVENVDIR)/bin/activate
 
-$(LINTVENVDIR)/bin/activate:
+# (re)made when this Makefile changes, so a package added to the list reaches existing venvs too
+$(LINTVENVDIR)/bin/activate: Makefile
 	$(info * LINT: Trying to setup a Python3 venv to install lint tools in)
-	test -d $(LINTVENVDIR) || (python3 -m venv $(LINTVENVDIR); . $(LINTVENVDIR)/bin/activate; pip install pylint pycodestyle pydocstyle pyproj tomlcheck aiohttp "requests[socks]")
+	test -d $(LINTVENVDIR) || python3 -m venv $(LINTVENVDIR)
+	. $(LINTVENVDIR)/bin/activate; pip install -q pylint pycodestyle pydocstyle pyproj tomlcheck aiohttp jinja2 "requests[socks]"
 	touch $(LINTVENVDIR)/bin/activate
 
 pylint: venv
@@ -54,11 +56,11 @@ markdownlint:
 	$(info * LINT: Running markdownlint)
 	mdl --style=.mdl.rb $(MARKDOWNFILES)
 
-tomlcheck:
+tomlcheck: venv
 	$(info * LINT: Running tomlcheck)
 	. $(LINTVENVDIR)/bin/activate; tomlcheck $(TOMLFILES)
 
-unittests:
+unittests: venv
 	$(info * LINT: Running unit tests)
 	. $(LINTVENVDIR)/bin/activate; python3 -m unittest -v router/frankenrouter/*.py test_fw_planner.py fp_cargo.py
 	. $(LINTVENVDIR)/bin/activate; python3 -m unittest frankencargo.engine.tests.test_cargo_engine frankencargo.engine.tests.test_cargo_loading frankencargo.test_frankencargo frankencargo.test_cluster

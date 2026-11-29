@@ -88,7 +88,9 @@ class PsxLink:  # pylint: disable=too-many-instance-attributes
         if msg.startswith("Oops") and (self.failed_at is None or now - self.failed_at > 300):
             self.failed_at = now
             log.warning("Can't connect to PSX at %s:%d (retrying every 10 s): is the "
-                        "frankenrouter running on that port?", self.host, self.port)
+                        "frankenrouter running on that port? (If you run frankencargo without "
+                        "PSX, start it with --no-psx to silence this warning.)",
+                        self.host, self.port)
 
     async def run(self):
         """Connect (and reconnect) for ever."""
