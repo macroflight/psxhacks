@@ -6,7 +6,7 @@ and every such change is carried over to frankencargo.
 
 ## Baseline
 
-Everything below is in step with **psccfc ac9d732** (2026-11-28).
+Everything below is in step with **psccfc d0e60b8** (2026-11-28).
 
 | Flight Centre (psccfc) | frankencargo | How |
 |---|---|---|
@@ -20,7 +20,7 @@ Everything below is in step with **psccfc ac9d732** (2026-11-28).
 
 ## Carrying a change over
 
-1. `git -C ~/psccfc log --oneline ac9d732..HEAD -- psccfc/cargo psccfc/data/b744f.json
+1. `git -C ~/psccfc log --oneline d0e60b8..HEAD -- psccfc/cargo psccfc/data/b744f.json
    psccfc/web/cargo_loader.py psccfc/web/routes_cargo.py psccfc/web/static/js/cargo.js
    psccfc/web/static/css/cargo.css psccfc/web/templates/cargo*.html tests/test_cargo_*.py`
 1. Engine and data: the diff with the paths and `from psccfc.cargo import` rewritten

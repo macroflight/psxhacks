@@ -1193,6 +1193,19 @@ class TestNotIntoTheWayOfOneRollingIn(unittest.TestCase):
         st = {"aboard": {}, "doors": {"side": {"job": {"id": "P03", "dir": "in"}}, "nose": {"job": None}}}
         self.assertEqual(loading._in_the_way(AC, st, items, "PIPE1", "nose"), ["P03"])
 
+    def test_not_into_the_way_of_one_due_off_through_another_door(self):
+        # (psxhacks' campaign 16, seed 773) P12 at PR due off by the side door (still opening again): PIPE1 may not go
+        # in through the nose door to cells including PL, in P12's way -- it would wait for ever behind it
+        items = {"P12": {"cells": [("main", 13, "R")], "deck": "main"},
+                 "PIPE1": {"cells": [("main", 10, "L"), ("main", 11, "L"), ("main", 12, "L"), ("main", 13, "L")],
+                           "deck": "main"}}
+        st = {"aboard": {"P12": True},
+              "doors": {"side": {"job": None, "queue": [{"id": "P12", "dir": "out", "final": True}]},
+                        "nose": {"job": None, "queue": ["PIPE1"]}}}
+        self.assertEqual(loading._in_the_way(AC, st, items, "PIPE1", "nose", "in"), ["P12"])
+        st["doors"]["side"]["queue"] = ["P07", {"id": "P12", "dir": "out", "final": True}]   # (not next: no hold)
+        self.assertEqual(loading._in_the_way(AC, st, items, "PIPE1", "nose", "in"), [])
+
 
 class TestDropFromQueues(unittest.TestCase):
     def test_plain_and_job_entries_go(self):

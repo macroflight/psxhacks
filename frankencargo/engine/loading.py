@@ -319,7 +319,7 @@ def _better(ac, plan, st, items, i, direction):
     return _severity(ac, plan, st, after, fuels) < worse
 
 
-def _in_the_way(ac, st, items, i, door):
+def _in_the_way(ac, st, items, i, door, direction=None):
     """(psxhacks' fuzzing, 2026-11-28) what's aboard between this ULD and its door now -- the doors work their queues
     side by side, so one door's next may still be waiting behind a ULD another door hasn't got to yet (P15 came off by
     the side door past PIPE1, aboard in the doorway and due off by the nose door)."""
@@ -336,6 +336,20 @@ def _in_the_way(ac, st, items, i, door):
     mine = set(items[i]["cells"])
     out |= {j for j, n in moving.items() if j != i and j in items and n != door and
             items[j]["deck"] == items[i]["deck"] and mine & sequence.path(ac, items[j], n)}
+    if direction == "in":
+        # (psxhacks' campaign 16, seed 773) nor in the way of one due off next through another door: P12 was to come
+        # off by the side door (found heavier in the paperwork) while it opened again, and the nose door rolled PIPE1
+        # into the side doorway meanwhile -- P12 then waited for ever behind it
+        for n, d in st.get("doors", {}).items():
+            if n == door:
+                continue
+            lead = [d["job"]] if d.get("job") and d["job"]["dir"] == "out" else []
+            for x in d.get("queue", []):
+                if not (isinstance(x, dict) and x["dir"] == "out"):
+                    break
+                lead.append(x)
+            out |= {x["id"] for x in lead if x["id"] != i and x["id"] in items and x["id"] in st["aboard"] and
+                    items[x["id"]]["deck"] == items[i]["deck"] and mine & sequence.path(ac, items[x["id"]], n)}
     return sorted(out)
 
 
@@ -735,7 +749,7 @@ def _start_jobs(ac, plan, result, st, items, by, rng, ev):
             if _weigh_in(ac, plan, result, st, by, rng, ev, i):
                 return                              # (too heavy for its place: the crew is asked)
         ins, outs = _under_way(st)
-        way = _in_the_way(ac, st, items, i, name)
+        way = _in_the_way(ac, st, items, i, name, direction)
         p = ("%s IN THE WAY" % " ".join(way)) if way else \
             _safe(ac, plan, st, items, extra_in=ins + ([i] if direction == "in" else []),
                   extra_out=outs + ([i] if direction == "out" else []))
