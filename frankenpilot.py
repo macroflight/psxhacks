@@ -1677,11 +1677,13 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
         """Return (baro setting hPa*100, STD?) of the L or R PFD (EfisActL/R fields 4, 5).
 
         Field 5: 1 = QNH, 2 = STD, 3 = STD with a preselected QNH showing (the baro
-        knob turned while in STD; test sim 2026-11-08). 3 is still STD.
+        knob turned while in STD; test sim 2026-11-08). 3 is still STD. Negative in
+        inHg (-1/-2/-3, stack B 2026-11-29): reading only 2 and 3 as STD, frankenpilot
+        never saw the pilot flying go to STD in inHg (FTECH1).
         """
         try:
             fields = self.psx.get(f"EfisAct{side}").split(";")
-            return int(fields[3]), fields[4] in ("2", "3")
+            return int(fields[3]), abs(int(fields[4])) in (2, 3)
         except (AttributeError, ValueError, IndexError):
             return None
 
@@ -1749,7 +1751,8 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
         elif not std:
             self.stby_std_above = None
             if last[1] or self.alt_task is None or self.alt_task.done():   # not every click
-                self.decide(f"the {pf_name} (pilot flying) set QNH {baro / 100:.0f} on their PFD: "
+                qnh = self.baro_text(pf_side, baro)
+                self.decide(f"the {pf_name} (pilot flying) set QNH {qnh} on their PFD: "
                             "our PFD and the standby altimeter follow")
             self.stby_want = baro
         self.kick_altimeters()      # also a baro preselect while in STD

@@ -2,6 +2,10 @@
 
 ## 0.4.2 (2026-11-28)
 
+- **Fix: with the altimeters in inHg, frankenpilot never followed the
+  pilot flying to STD (or back to QNH)** (FTECH1, 2026-11-29). PSX marks
+  STD/QNH with a negative number in inHg, which frankenpilot didn't read
+  as STD. Its log now gives the QNH in the unit the PFD shows.
 - **Fix: the PFD altimeter in inHg showed 0.01 more than the pilot
   flying's** (29.68 for 29.67; FTECH1, 2026-11-29). PSX keeps the setting
   in hPa and moves it a bit less than 0.01 inHg per knob click, so
