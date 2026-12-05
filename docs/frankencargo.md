@@ -81,6 +81,15 @@ no longer fits, and may move it when that keeps more of the preset (it then
 comes off at the stop and goes back on). After unloading at the stop, the
 next leg gets the cargo as it really is aboard.
 
+**Loading straight after unloading**: while a leg unloads, **Then load
+leg N** in the top bar has the next leg loaded as soon as the unloading
+is complete. If the next leg's plan is finished, the cargo doors its
+loading uses stay open at the end of the unloading, loaders in place, and
+its loading starts by itself, with the unloading's speed, tie-down teams,
+team and cargo problems. The page moves on to the next leg. If its plan
+isn't finished by then, or no longer checks out with the cargo still
+aboard, the doors close as usual and the log says why.
+
 ## The simulated aircraft and PSX
 
 A leg's **Aircraft** choice decides what is loaded: the **simulated
@@ -111,7 +120,9 @@ unit, parking brake, fuel control switches and beacon, and writes:
   aborted, the loadmaster's questions, last-minute changes, the cargo
   inspection, customs holds and damage, the loadsheet (once the captain
   has accepted it) and the tail tip.
-  Each kind can be switched off on the leg page (Aircraft printer).
+  Each kind can be switched off on the leg page (Aircraft printer, in
+  Settings). The browser remembers the choice and gives it to a new Trip;
+  the Trip's choice, kept by the active frankencargo, is what's printed.
 - **The tail tip**: if the loading would sit the aircraft on its tail,
   the page shows GAME OVER and frankencargo lifts PSX's nose to about 12
   degrees for a few seconds (PSX never tips by itself). There is no EICAS

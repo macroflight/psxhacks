@@ -216,9 +216,11 @@ def all_ids(result):
     return sorted((i for i in placed if i not in order), key=lambda i: placed[i]["arm"]) + list(order)
 
 
-def start(ac, plan, result, now, rng, speed=1):
+def start(ac, plan, result, now, rng, speed=1, open_doors=()):
     """A new loading state for a finished plan (result: sequence.check_plan's, with cells: see routes). Multi-stop:
-    loads marked "aboard" (through cargo from the last leg) are aboard from the start and aren't loaded."""
+    loads marked "aboard" (through cargo from the last leg) are aboard from the start and aren't loaded. open_doors:
+    cargo doors still open from the unloading just before (Mats: loading straight after it), their loaders in place;
+    one this loading doesn't use is closed."""
     doors = {}
     # (Mats, 2026-11-28: rehandling allowed in the plan) cargo aboard in a new load's way comes off first, nearest its
     # door first, and goes back in with the order
@@ -230,6 +232,14 @@ def start(ac, plan, result, now, rng, speed=1):
         doors.setdefault(d, [])
         doors[d].append(i)
     door_st, psx = _initial_doors(rng, doors)
+    for d in open_doors:
+        if d in door_st:
+            door_st[d].update(state="open", until=None, loader=True)
+            door_st[d].pop("open_at", None)
+            door_st[d].pop("after_side", None)
+            psx[d] = "open"
+        elif d in DOOR_NAMES:
+            psx[d] = "closed"
     st = {"phase": "opening", "t": 0.0, "wall": now, "speed": speed if speed in SPEEDS else 1, "mode": _mode(result),
           "doors": door_st,
           "aboard": {}, "kg": {}, "missing": [], "offloaded": [], "late": {}, "lmc": [], "decision": None,
@@ -682,8 +692,18 @@ def _secure(st, by, result, rng, ev):
                 x["until"] = t + secure_s(by[i], rng) * _pace(st)
 
 
+def _door_idle(st, name, d):
+    """Tell whether an open door has nothing more to do: its loader in place, nothing queued, moving or secured."""
+    return d["state"] == "open" and d["loader"] and not d["queue"] and not d["job"] and not d.get("next") and \
+        not st["late"] and not st["decision"] and not any(x["door"] == name for x in st.get("securing", {}).values())
+
+
 def _maybe_close(st, rng, ev):
-    sec = st.get("securing", {})
+    """Close the doors that are done; the loading or unloading is done once every door is.
+
+    (Mats) unloading with the next leg loaded straight after: the doors in st["keep_open"] stay open, loader in place,
+    for it."""
+    keep = set(st.get("keep_open") or ()) if st.get("unload") else set()
     for name, d in st["doors"].items():
         if d["state"] == "closed" and d["queue"] and d.get("open_at") is None and not d.get("after_side"):
             # (psxhacks' fuzzing, 2026-11-28) something for a door already closed -- a late ULD re-planned to it --:
@@ -691,20 +711,23 @@ def _maybe_close(st, rng, ev):
             d["open_at"] = st["t"]
             ev.append(("door", "%s TO BE OPENED AGAIN FOR %s" % (DOOR_NAMES[name], ", ".join(
                 (x["id"] if isinstance(x, dict) else x) for x in d["queue"]))))
-        if d["state"] == "open" and d["loader"] and not d["queue"] and not d["job"] and not d.get("next") and \
-                not st["late"] and not st["decision"] and \
-                not any(x["door"] == name for x in sec.values()):
+        if name not in keep and _door_idle(st, name, d):
             d["state"], d["until"], d["loader"] = "closing", st["t"] + _u(rng, CLOSE_S[name]) + 60, False
             st["psx_doors"][name] = "closing"
             ev.append(("door", "LOADER CLEAR, %s CLOSING" % DOOR_NAMES[name]))
-    if all(d["state"] == "closed" and not d["queue"] and d.get("open_at") is None and not d.get("after_side")
-           for d in st["doors"].values()) and st["phase"] != "done":
+    if all((d["state"] == "closed" and not d["queue"] and d.get("open_at") is None and not d.get("after_side")) or
+           (name in keep and _door_idle(st, name, d)) for name, d in st["doors"].items()) and st["phase"] != "done":
         st["phase"], st["finished_at"] = "done", st["t"]
         # every cargo door closed at the end, also those this load didn't use but were open (stack test, 2026-11-24)
+        kept = [name for name, d in st["doors"].items() if name in keep and d["state"] == "open"]
         for name in DOOR_NAMES:
-            st["psx_doors"][name] = "closed"
-        ev.append(("done", ("UNLOADING AT %s COMPLETE, ALL CARGO DOORS CLOSED" % st["stop"] if st.get("stop") else
-                            "UNLOADING COMPLETE, ALL CARGO DOORS CLOSED") if st.get("unload") else
+            if name not in kept:
+                st["psx_doors"][name] = "closed"
+        st["kept_open"] = kept
+        doors = ("ALL CARGO DOORS CLOSED" if not kept else
+                 "LEFT OPEN FOR THE NEXT LOADING: " + ", ".join(DOOR_NAMES[d] for d in kept))
+        ev.append(("done", ("UNLOADING AT %s COMPLETE, %s" % (st["stop"], doors) if st.get("stop") else
+                            "UNLOADING COMPLETE, " + doors) if st.get("unload") else
                    "LOADING COMPLETE, ALL CARGO DOORS CLOSED"))
 
 

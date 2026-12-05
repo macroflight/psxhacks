@@ -33,6 +33,7 @@
       <button id="b-reopen" hidden>Change plan</button>
       <button id="b-docs" class="cg-hdrbtn" hidden title="The LIR, loadsheet and unloading report, as far as they exist yet">Documents</button>
       {% if config.mode != "template" %}<button id="b-abort" class="cg-quiet" hidden>Abort loading</button>
+      <label id="l-thenload" class="cg-hdrspeed" hidden title="When the unloading is complete, the next leg is loaded at once: the cargo doors it uses stay open. Its plan must be finished by then; otherwise the doors close as usual."><input type="checkbox" id="b-thenload"> <span id="t-thenload">Then load the next leg</span></label>
       <label class="cg-hdrspeed" title="Time acceleration of the loading and unloading -- or Pause: the ground crew finishes what's under way, then waits">Speed <select id="l-speed"></select></label>
       <button id="b-settings" class="cg-hdrbtn" title="Printer, notifications, ground crew and cargo problems">Settings</button>
       <a class="cg-monlink" href="{{ config.page }}/monitor" title="A big floor plan for keeping an eye on loading or unloading, e.g. on an iPad in landscape">Monitor view</a>{% endif %}

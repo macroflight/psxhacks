@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Load the next leg straight after unloading**: **Then load leg N** in
+  the top bar while a leg unloads. If the next leg's plan is finished, the
+  doors its loading uses stay open and its loading starts as soon as the
+  unloading is complete; otherwise the doors close as usual.
+- **The browser remembers which messages are printed** on PSX's printer
+  and gives that choice to a new Trip, which used to print everything
+  again.
+
 - **Much less network traffic.** A frankencargo that hears no other
   frankencargo (the usual case: one per shared cockpit) sends only its
   "I'm here" message once a minute. It used to send the whole Trip every

@@ -979,10 +979,28 @@
     renderFields(); renderRows(); renderResult(); renderOrder(); drawPlan(); renderPrinter();
   }
 
-  // (Mats) which Cargo messages go to this sim's printer, by kind: the sim's owner or an admin sets it
+  // (Mats) which Cargo messages go to this sim's printer, by kind: the sim's owner or an admin sets it. (Mats 2026-12-05)
+  // the browser remembers it and gives it to a Trip that has none yet (a new one); the Trip's, on the active
+  // frankencargo, is what's printed
+  var PRINTER_KEY = "frankencargo-printer-off", printerGiven = false;
+  function storedPrinterOff() {
+    try { var v = JSON.parse(localStorage.getItem(PRINTER_KEY)); return Array.isArray(v) ? v : null; }
+    catch (e) { return null; }
+  }
+  function setPrinter(off) {
+    try { localStorage.setItem(PRINTER_KEY, JSON.stringify(off)); } catch (e) { /* (private mode) */ }
+    return request("POST", "/printer", {off: off}).then(function (resp) { msg(""); S.printer = resp; renderPrinter(); })
+      .catch(function (e) { msg(e.message); renderPrinter(); });
+  }
   function renderPrinter() {
     var box = $("cg-printer"), p = S.printer;
     if (!box) return;
+    var mine = storedPrinterOff();
+    if (p && !p.set && mine && !printerGiven && CFG.may_set_printer && !S.sim.readonly && CFG.mode !== "template") {
+      printerGiven = true;
+      var known = p.kinds.map(function (k) { return k[0]; });
+      setPrinter(mine.filter(function (k) { return known.indexOf(k) >= 0; }));
+    }
     box.hidden = !p || CFG.mode === "template" || !!CFG.monitor || S.sim.chosen === false;
     if (box.hidden) return;
     var list = $("pr-list"), may = !!CFG.may_set_printer && !S.sim.readonly;
@@ -994,8 +1012,7 @@
       cb.addEventListener("change", function () {
         var off = [];
         list.querySelectorAll("input").forEach(function (x, i) { if (!x.checked) off.push(p.kinds[i][0]); });
-        request("POST", "/printer", {off: off}).then(function (resp) { msg(""); S.printer = resp; renderPrinter(); })
-          .catch(function (e) { msg(e.message); renderPrinter(); });
+        setPrinter(off);
       });
       var lab = h("label", {"class": "cg-pr-kind"});
       lab.appendChild(cb); lab.appendChild(document.createTextNode(" " + k[1]));
@@ -1005,7 +1022,7 @@
     $("pr-sum").textContent = n === p.kinds.length ? "every Cargo message is printed" :
       (n ? n + " of " + p.kinds.length + " kinds of Cargo message printed" : "nothing is printed");
     $("pr-who").textContent = (may ? "" : "Only the sim's owner or an admin can change this. ") +
-      "The crew sees every message on this page whatever is printed.";
+      "The crew sees every message on this page whatever is printed. This browser remembers it for new Trips.";
   }
 
   // -- saving -----------------------------------------------------------------------------------------------------
@@ -1067,7 +1084,7 @@
       var big = full || resp.version !== S.version || resp.status !== S.status || resp.sim.usable !== S.sim.usable ||
         resp.plan_id !== S.plan_id;
       if (big) apply(resp, true);
-      else { S.live = resp.live; S.virtual = resp.virtual; S.psx = resp.psx; S.changes = resp.changes; S.printer = resp.printer; S.airframe = resp.airframe; S.airframes = resp.airframes; S.simulators = resp.simulators; S.flight = resp.flight; S.aircraft = resp.aircraft; S.aircraft_locked = resp.aircraft_locked; renderSim(); renderAircraft(); }
+      else { S.live = resp.live; S.next_leg = resp.next_leg; S.virtual = resp.virtual; S.psx = resp.psx; S.changes = resp.changes; S.printer = resp.printer; S.airframe = resp.airframe; S.airframes = resp.airframes; S.simulators = resp.simulators; S.flight = resp.flight; S.aircraft = resp.aircraft; S.aircraft_locked = resp.aircraft_locked; renderSim(); renderAircraft(); }
       if (resp.changes) S.changes = resp.changes;
       gotEvents(resp.events || []);
       renderLive();
@@ -1250,6 +1267,23 @@
     var po = $("l-speed").querySelector('option[value="pause"]');
     if (po) po.disabled = !holdable || !!S.sim.readonly;
     $("b-abort").textContent = live && live.unload ? "Abort unloading" : "Abort loading";
+    // (Mats) a Trip's unloading: the next leg loaded straight after, its doors left open
+    var nl = S.next_leg, tl = $("l-thenload");
+    if (tl) {
+      tl.hidden = !(live && live.unload && live.phase !== "done" && live.phase !== "aborted" && nl) || !!S.sim.readonly;
+      if (!tl.hidden) {
+        $("b-thenload").checked = !!live.then_load;
+        $("b-thenload").disabled = !S.sim.usable;
+        $("t-thenload").textContent = "Then load leg " + nl.leg + (live.then_load && nl.status !== "finished" ?
+          " (finish its plan first)" : "");
+      }
+    }
+    if (live && live.unload && live.then_load) thenLoadSeen = S.plan_id;
+    // ... and when it has started: its page
+    if (thenLoadSeen === S.plan_id && S.flight && S.flight.completed_at && nl && nl.status === "loading") {
+      thenLoadSeen = null;
+      location.href = (CFG.root || "") + "/leg/" + nl.leg + (CFG.monitor ? "/monitor" : "");
+    }
     $("b-abort").disabled = !S.sim.usable;
     // (Mats) a tail tip on demand, for any aircraft, while loading or unloading is going on
     $("b-tip").hidden = !(live && live.phase !== "done" && !live.tipped && !live.strut);
@@ -1436,8 +1470,10 @@
     return Array.prototype.filter.call($("o-sel").options, function (o) { return o.selected; }).map(function (o) { return o.value; });
   }
 
+  var thenLoadSeen = null;           // (the leg whose unloading is to load the next leg straight after)
   function loadAct(action, ids) {
     var body = {action: action, version: S.version};
+    if (action === "then_load") body.on = $("b-thenload").checked;
     if (ids) body.ids = ids;
     if (action === "start" || action === "speed") body.speed = Number($("l-speed").value) || 1;
     if (action === "already_loaded") body.speed = Number($("l-speed").value) || 1;
@@ -1706,6 +1742,7 @@
     });
     $("b-inspect").addEventListener("click", function () { loadAct("inspect"); });
     $("b-fixall").addEventListener("click", function () { loadAct("fix"); });
+    if ($("b-thenload")) $("b-thenload").addEventListener("change", function () { loadAct("then_load"); });
     $("b-abort").addEventListener("click", function () {
       if (S.live && S.live.unload) { if (confirm("Abort the unloading? What's still aboard stays aboard.")) loadAct("unload_abort"); return; }
       if (confirm("Abort the loading?" + (CFG.mode === "virtual" ? " The simulated aircraft is emptied again." :

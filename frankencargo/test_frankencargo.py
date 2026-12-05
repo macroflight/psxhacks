@@ -256,6 +256,69 @@ class TestLoadingAndUnloading(unittest.TestCase):
         self.assertEqual(t.current_leg(), 2)
 
 
+class TestLoadNextStraightAfter(unittest.TestCase):
+    """(Mats) Unloading with the next leg loaded straight after: its doors stay open."""
+
+    def _unloading(self, finish_next):
+        """Load and fly leg 1, plan leg 2 (finished or not), start unloading at EHAM."""
+        t = trip_mod.Trip(trip_mod.new_trip("ESSA-EHAM-KJFK"))
+        link = links.VirtualLink()
+        ld = loader_mod.Loader(t, link)
+        f = planned(t, 1, [pmc(i) for i in range(1, 5)] + [pmc(5, dest=2)], fuel=(60000, 60000))
+        ld.sync_trip(1)
+        f["status"] = "finished"
+        link.control("ext_on")
+        with mock.patch.multiple(loading, **NO_HICCUPS):
+            ld.start(1, "TEST", speed=60, auto=True)
+        run(ld, lambda: ld.live is None and f["status"] == "done")
+        ld.accept_sheet(1, "CAPTAIN")
+        nxt = t.flight(2)
+        nxt["plan"] = t.clean(dict(nxt["plan"], loads=nxt["plan"]["loads"] +
+                                   [pmc(6), pmc(7)], fuel_remaining=20000,
+                                   fuel_planned=60000), 2)
+        nxt["result"] = t.check(nxt["plan"])
+        self.assertTrue(nxt["result"]["ok"], nxt["result"]["problems"])
+        if finish_next:
+            nxt["status"] = "finished"
+        with mock.patch.multiple(loading, **NO_HICCUPS):
+            ld.start_unloading(1, "TEST")
+        with self.assertRaises(loader_mod.LoaderError):
+            ld.act(2, "then_load", "TEST", value=1)                    # (no unloading there)
+        ld.act(1, "then_load", "TEST", value=1)
+        self.assertTrue(ld.live_view(1)["then_load"])
+        return t, link, ld, f, nxt
+
+    def test_doors_stay_open_and_the_next_leg_loads(self):
+        """Check the next leg's doors stay open and its loading starts at once."""
+        t, link, ld, f, nxt = self._unloading(True)
+        run(ld, lambda: f.get("completed_at") is not None)
+        kept = f["loading"]["unload_st"]["kept_open"]
+        self.assertTrue(kept)
+        self.assertEqual(nxt["status"], "loading")
+        self.assertEqual(ld.live["leg"], 2)
+        for d in kept:
+            self.assertEqual(nxt["loading"]["doors"][d]["state"], "open")
+            self.assertTrue(nxt["loading"]["doors"][d]["loader"])
+            self.assertEqual(f["loading"]["unload_st"]["psx_doors"][d], "open")
+        self.assertTrue(any("LEFT OPEN FOR LEG 2" in p["text"] for p in link.v["printouts"]))
+        run(ld, lambda: ld.live is None and nxt["status"] == "done")
+        self.assertEqual(sorted(nxt["loading"]["aboard"]), ["P05", "P06", "P07"])
+        self.assertEqual(t.current_leg(), 2)
+
+    def test_next_plan_not_finished_the_doors_close(self):
+        """Check the doors close as usual when the next leg's plan isn't finished."""
+        t, _, ld, f, nxt = self._unloading(False)
+        run(ld, lambda: f.get("completed_at") is not None)
+        ust = f["loading"]["unload_st"]
+        self.assertEqual(ust["kept_open"], [])
+        self.assertTrue(all(v == "closed" for d, v in ust["psx_doors"].items()
+                            if d in loading.DOOR_NAMES))
+        self.assertEqual(nxt["status"], "draft")
+        self.assertIsNone(ld.live)
+        self.assertTrue(any("NO LOADING STRAIGHT AFTER" in e["text"]
+                            for e in t.flight(1)["events"]))
+
+
 class TestAbort(unittest.TestCase):
     """An aborted loading in a Trip."""
 
@@ -609,6 +672,18 @@ class TestWeb(AioHTTPTestCase):
             self.assertEqual(r.status, 200, path)
         r = await self.client.get("/leg/2/state")
         self.assertEqual(r.status, 404)
+
+    async def test_printer_setting_new_trip_has_none(self):
+        """A new Trip has no printer setting yet (the page gives it the browser's); set, it has."""
+        s = await (await self.client.get("/leg/1/state")).json()
+        self.assertEqual((s["printer"]["off"], s["printer"]["set"]), ([], False))
+        self.assertIsNone(s["next_leg"])                    # (a one-leg Trip)
+        r = await self.client.post("/leg/1/printer", json={"off": ["lmc"]})
+        self.assertEqual(r.status, 200, await r.text())
+        kinds = [list(k) for k in loader_mod.PRINTER_KINDS.items()]
+        self.assertEqual(await r.json(), {"kinds": kinds, "off": ["lmc"], "set": True})
+        r = await self.client.post("/leg/1/printer", json={"off": []})
+        self.assertTrue((await r.json())["set"])
 
     async def test_trip_page_flight_and_callsign(self):
         """The Trip page shows each leg's flight number and its callsign."""

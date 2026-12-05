@@ -52,7 +52,7 @@ PRINTER_KINDS = {
 
 DONE_OK = ("offload", "inspect", "fix", "speed", "teams", "unload_start", "unload_abort",
            "strut", "wait", "replace_loader", "tip", "auto", "crew", "trouble", "hold",
-           "resume")
+           "resume", "then_load")
 ACTIONS = DONE_OK + ("last", "leave", "takeoff", "accept", "decline", "fuel", "continue",
                      "fuel_back", "abort")
 
@@ -303,9 +303,9 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
             if f["leg"] != leg and f["status"] == "done" and not f.get("completed_at"):
                 raise LoaderError(f"Leg {f['leg']}'s cargo is still aboard: unload it first.")
 
-    def start(self, leg, by, speed=1, teams=None,  # pylint: disable=too-many-arguments,too-many-positional-arguments
-              auto=False, crew=None, trouble=None):
-        """Start loading a finished plan."""
+    def start(self, leg, by, speed=1, teams=None,  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+              auto=False, crew=None, trouble=None, open_doors=()):
+        """Start loading a finished plan (open_doors: still open from the unloading just before)."""
         with self.lock:
             f = self.flight(leg)
             if f["status"] != "finished":
@@ -321,7 +321,7 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
                 # (last flight's fuel on board)
                 self.link.v["fuel_kg"] = float(f["plan"]["fuel_remaining"])
                 self.link.apply()
-            st = loading.start(ac, f["plan"], f["result"], time.time(), rng, speed)
+            st = loading.start(ac, f["plan"], f["result"], time.time(), rng, speed, open_doors)
             st["teams"] = teams if teams in loading.TEAMS else loading.DEFAULT_TEAMS
             st["auto"] = bool(auto)
             st["crew"] = crew if crew in loading.CREWS else "normal"
@@ -329,15 +329,19 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
             f["status"], f["loading"] = "loading", st
             self.live = self._live(leg, st, rng)
             self.psx = {}
-            doors = ", ".join(loading.DOOR_NAMES[d] for d in st["doors"])
-            self.trip.log(leg, "info",
-                          f"GROUND CREW CLEARED TO LOAD BY {by.upper()}. OPENING: {doors}")
+            doors = ", ".join(loading.DOOR_NAMES[d] for d in st["doors"]
+                              if st["doors"][d]["state"] != "open")
+            already = ", ".join(loading.DOOR_NAMES[d] for d in st["doors"]
+                                if st["doors"][d]["state"] == "open")
+            doors = "; ".join(x for x in (doors and "OPENING: " + doors,
+                                          already and "ALREADY OPEN: " + already) if x)
+            self.trip.log(leg, "info", f"GROUND CREW CLEARED TO LOAD BY {by.upper()}. {doors}")
             self.trip.note_changes(leg, by, ["loading started"])
             self._print(["LOADING STARTED", f"CLEARED TO LOAD BY {by.upper()}",
                          f"FLT {f['plan'].get('flight') or ''} {f['plan'].get('route') or ''}",
                          f"{len(f['result']['order'])} ULD, "
                          f"{f['result']['final']['payload_kg']:,} KG PLANNED",
-                         "OPENING: " + doors] +
+                         doors] +
                         climate.requirements(f["plan"], f["result"])["lines"])
             self._keep_virtual(st)
             self.trip.changed(now=True)
@@ -399,6 +403,8 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
             if action not in ACTIONS:
                 raise LoaderError("unknown action")
             live = self.live if self.live is not None and self.live["leg"] == leg else None
+            if action == "then_load":
+                return self._then_load(leg, live, by, bool(value))
             # (an unloading runs on a "done" leg: its questions must be answerable too)
             unloading = bool(live and live.get("parent"))
             if f["status"] not in (("loading", "done") if action in DONE_OK or unloading
@@ -711,6 +717,10 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         fuel = self.fuel_kg()
         if not live.get("parent"):
             self._fuel_tick(f, st, ac)
+        elif st.get("then_load") and st["phase"] not in ("done", "aborted"):
+            st["keep_open"] = self._next_doors(live["leg"])
+        else:
+            st.pop("keep_open", None)
         tip_ev = []
         forced = ((getattr(self.link, "simulated", False) and self.link.v.get("forced_tip")) or
                   st.get("forced_tip")) \
@@ -898,19 +908,88 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
             arr["stage"] = "unloaded"
             rem = len(st["aboard"])
             at = f" AT {st['stop']}" if st.get("stop") else ""
+            kept = st.get("kept_open") or []
             self._print(crew + [f"UNLOADING{at} COMPLETE", f"{len(st['off'])} ULD OFF"] +
                         [f"DAMAGE: {d['id']} {d['text']}" for d in st["damage"]] +
                         ([f"{rem} ULD STAY ABOARD"] if rem else []) +
-                        ["ALL CARGO DOORS CLOSED"], heading="UNLOADING")
+                        (["ALL CARGO DOORS CLOSED"] if not kept else
+                         ["LEFT OPEN FOR LEG " + str(leg + 1) + ": " +
+                          ", ".join(loading.DOOR_NAMES[d] for d in kept)]), heading="UNLOADING")
             f["completed_at"] = _utc()
             self.live = None
             self.trip.log(leg, "info", "FLIGHT COMPLETED")
+            nxt = self.trip.flights[leg] if leg < len(self.trip.flights) else None
+            ready = nxt is not None and nxt["status"] == "finished"
             self.trip_leg_done(f, keep, flew)
+            if st.get("then_load"):
+                self._load_next(f, st, nxt if ready else None)
         else:
             arr["stage"] = "unload_aborted"
             self._print(crew + ["UNLOADING ABORTED", f"{len(st['aboard'])} ULD STILL ABOARD"])
             self.live = None
         self.trip.changed(now=True)
+
+    def _next_doors(self, leg):
+        """Return the cargo doors the next leg's loading uses, if its plan is finished; else []."""
+        nxt = self.trip.flights[leg] if leg < len(self.trip.flights) else None
+        if nxt is None or nxt["status"] != "finished" or not (nxt["result"] or {}).get("ok"):
+            return []
+        r = nxt["result"]
+        ids = list(r.get("order") or []) + list(r.get("rehandle") or [])
+        return sorted({r["doors"][i] for i in ids if i in (r.get("doors") or {})})
+
+    def _then_load(self, leg, live, by, on):
+        """(Mats) Load the next leg straight after this unloading (its doors left open): on/off."""
+        if live is None or not live.get("parent") or live["st"]["phase"] in ("done", "aborted"):
+            raise LoaderError("No unloading is running.")
+        if leg >= len(self.trip.flights):
+            raise LoaderError("This is the Trip's last leg.")
+        st = live["st"]
+        if bool(st.get("then_load")) == on:
+            return True
+        st["then_load"] = on
+        text = (f"LEG {leg + 1} TO BE LOADED STRAIGHT AFTER THE UNLOADING (ITS DOORS STAY OPEN, "
+                f"ONCE ITS PLAN IS FINISHED), SET BY {by.upper()}" if on else
+                f"LEG {leg + 1} NOT LOADED STRAIGHT AFTER THE UNLOADING, SET BY {by.upper()}")
+        self.trip.log(leg, "info", text)
+        self.trip.note_changes(leg, by, ["load the next leg straight after: " +
+                                         ("on" if on else "off")])
+        live["view"] = self._view(live)
+        self.trip.changed(now=True)
+        return True
+
+    def _load_next(self, f, st, nxt):
+        """After an unloading with "load the next leg straight after": start its loading.
+
+        nxt: the next leg if its plan was finished when the unloading ended, else None. It still
+        has to check out with the cargo that stayed aboard; if it doesn't, or the loading can't
+        start, the doors left open close.
+        """
+        why = None
+        if nxt is None:
+            why = f"LEG {f['leg'] + 1}'S PLAN ISN'T FINISHED"
+        elif not (nxt["result"] or {}).get("ok"):
+            why = f"LEG {f['leg'] + 1}'S PLAN NO LONGER CHECKS OUT WITH THE CARGO STILL ABOARD"
+        else:
+            nxt["status"] = "finished"
+            try:
+                self.start(nxt["leg"], ME, st.get("speed", 1), st.get("teams"),
+                           auto=bool(st.get("auto")), crew=st.get("crew"),
+                           trouble=st.get("trouble"), open_doors=st.get("kept_open") or ())
+                return
+            except LoaderError as e:
+                why = str(e).rstrip(".").upper()
+        kept = [d for d in st.get("kept_open") or () if st["psx_doors"].get(d) == "open"]
+        self.trip.log(f["leg"], "info", f"NO LOADING STRAIGHT AFTER: {why}" +
+                      (" -- CLOSING THE DOORS" if kept else ""))
+        if kept:
+            for d in kept:
+                st["psx_doors"][d] = "closed"
+            st["kept_open"] = []
+            if self.link.state.cargo_loading_allowed:
+                self.link.send(self._psx_msg(aircraft.for_plan(f["plan"]), f, st))
+            self._print([f"NO LOADING STRAIGHT AFTER: {why}", "ALL CARGO DOORS CLOSING"],
+                        heading="UNLOADING")
 
     def _load_over(self, live, f, st, ac, crew):  # pylint: disable=too-many-arguments,too-many-positional-arguments
         leg = live["leg"]
@@ -1211,6 +1290,7 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
                 "untying": list(st.get("untying", {})),
                 "holds": list(st.get("holds", {})), "damage": st.get("damage", []),
                 "stop": st.get("stop"), "rehandle": st.get("rehandle", []),
+                "then_load": bool(st.get("then_load")), "keep_open": st.get("keep_open") or [],
                 "arrival": top.get("arrival") if parent or not st.get("unload") else None}
 
 

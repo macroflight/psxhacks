@@ -415,6 +415,11 @@
         weight goes down pallet by pallet to the empty aircraft, and the doors close at the end.</li>
       <li>The <b>Unloading report</b> lists every ULD off in order (with the minute and door), damage, holds and the
         dangerous goods accounted for; the printer gets the start and the end. Then the next leg is the Trip's current one.</li>
+      <li><b>Then load leg N</b> (in the top bar while unloading, on a Trip with a next leg): the next leg is loaded as soon
+        as the unloading is complete. If its plan is finished, the cargo doors its loading uses stay open, loaders in
+        place, and its loading starts by itself with the same speed, tie-down teams, team and cargo problems; the page
+        moves on to it. If its plan isn't finished by then (or no longer checks out with the cargo still aboard), the
+        doors close as usual and the log says why.</li>
       <li>On the simulated aircraft: <b>Fly to destination</b> (with the fuel left on arrival), then set the parking brake,
         shut down the engines and switch the beacon off.</li>
     </ul>
@@ -478,8 +483,9 @@
         and the final loadsheet (payload, ZFW and CG, fuel, take-off weight and CG, LMCs, NOTOC, what to offload first,
         tiedown/strut to remove), on PSX's printer. <b>Aircraft printer</b> (in <b>Settings</b> in the top bar) chooses which kinds
         of message are printed: progress (started, complete, paused, aborted), decisions, LMCs, the inspection, customs
-        holds and damage, the loadsheet, the tail tip. Every kind is printed until switched off. The page always shows
-        every message.</li>
+        holds and damage, the loadsheet, the tail tip. Every kind is printed until switched off. The browser remembers
+        the choice and gives it to a new Trip; the Trip's choice, kept by the active frankencargo, is what's printed.
+        The page always shows every message.</li>
       <li><b>Notifications:</b> decisions, LMCs, the crew's inspection, a loading or unloading ending (complete or
         aborted), anything else complete (fuelling, the loadsheet's hold) and pauses are highlighted in yellow in the
         loading log and shown as a browser notification -- not routine news such as pallets arriving or loaders in

@@ -235,7 +235,9 @@ class WebUI:  # pylint: disable=too-many-public-methods
         callsign = trip_mod.callsign_of(self.trip.data, f)
         title = f"Leg {leg:d}: {' - '.join(stops[:2])}" + (f" ({callsign})" if callsign else "")
         simulated = getattr(link, "simulated", False)
+        nxt = self.trip.flights[leg] if leg < len(self.trip.flights) else None
         return {"live": self.loader.live_view(leg),
+                "next_leg": {"leg": nxt["leg"], "status": nxt["status"]} if nxt else None,
                 "arrival": self.loader.arrival(leg) if f["status"] == "done" else None,
                 "virtual": link.view() if simulated else None,
                 "psx": {"allowed": s.cargo_loading_allowed, "cg_writable": s.cargo_cg_writable,
@@ -253,7 +255,9 @@ class WebUI:  # pylint: disable=too-many-public-methods
                 "psx_unit": s.weight_unit,
                 "updated_by": None, "updated_at": None, "loading": f.get("loading"),
                 "printer": {"kinds": list(loader_mod.PRINTER_KINDS.items()),
-                            "off": sorted(self.trip.data.get("printer_off") or [])},
+                            "off": sorted(self.trip.data.get("printer_off") or []),
+                            # (a new Trip has none yet: the page gives it the browser's)
+                            "set": self.trip.data.get("printer_off") is not None},
                 "airframe": None, "airframes": None,
                 "aircraft": self.trip.data["aircraft"], "aircraft_locked": self.trip.busy(),
                 "flight": {"id": leg, "title": title, "trip_id": "-".join(self.trip.route),
@@ -728,7 +732,7 @@ class WebUI:  # pylint: disable=too-many-public-methods
                 raise trip_mod.TripError(str(e)) from e
         elif action == "teams":
             value = body.get("teams") if isinstance(body.get("teams"), int) else None
-        elif action == "auto":
+        elif action in ("auto", "then_load"):
             value = 1 if body.get("on") else 0
         self.loader.act(leg, action, by, ids, value)
 
