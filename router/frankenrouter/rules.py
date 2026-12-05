@@ -230,8 +230,9 @@ _FRANKENWEATHER_CLIENT_ID = 'WEATHER'
 # its Flight Centre upload)
 _FRANKENWEATHER_ALSO_TO_IDS = ('PUSH',)
 # frankencargo (psxhacks' cargo loading) talks to the other frankencargo instances of a shared
-# cockpit over addon=FRANKENCARGO messages: a HELLO a minute each, the active one's whole Trip a
-# minute (often tens of KB) and its changes up to once a second. Only frankenrouters (to pass it
+# cockpit over addon=FRANKENCARGO messages: a HELLO a minute each and, while it hears another
+# frankencargo, the active one's whole Trip (often tens of KB) every 5 minutes and its changes up
+# to once a second. Only frankenrouters (to pass it
 # on), frankencargo itself (client_provided_id FRANKENCARGO) and frankenpush (it refuses Flight
 # Centre's cargo while it hears a frankencargo) need them.
 _FRANKENCARGO_CLIENT_ID = 'FRANKENCARGO'

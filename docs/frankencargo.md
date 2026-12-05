@@ -118,8 +118,9 @@ unit, parking brake, fuel control switches and beacon, and writes:
   warning.
 
 The loadsheet waits until the cargo inspection and the fuelling are done:
-fuelling counts as done once PSX's fuel has stopped rising for a minute,
-or when the planned fuel is aboard. Once issued, a popup on the leg page
+fuelling counts as done as soon as the planned fuel is aboard (give or
+take 2 %, at least 500 kg), or once PSX's fuel has stopped rising for a
+minute short of it. Once issued, a popup on the leg page
 asks the captain to accept it; it stays until someone does (no timeout),
 and only then is the loadsheet printed.
 
@@ -143,8 +144,12 @@ router.
   the one with the higher id gives way. If a frankencargo hears another
   one using its own id (a copied cache folder), it logs an error and takes a
   new id.
-- **The Trip on every sim.** The active one sends the whole Trip every
-  minute, and what changed as it happens (at most once a second). Each
+- **The Trip on every sim.** While it hears another frankencargo, the
+  active one sends it the whole Trip at once, then what changed as it
+  happens (at most once a second), and the whole Trip again every 5
+  minutes. The fuel on board alone isn't sent as a change. A frankencargo
+  that hears no other one sends only its "I'm here" message once a minute
+  (about 200 bytes), which is all frankenpush needs. Each
   frankencargo keeps the Trip and saves it to its own working file. The
   floor plan's pallets move smoothly on every page: a passive moves the
   loading's clock on by itself between updates.

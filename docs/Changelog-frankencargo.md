@@ -1,5 +1,20 @@
 # frankencargo changelog
 
+## Unreleased
+
+- **Much less network traffic.** A frankencargo that hears no other
+  frankencargo (the usual case: one per shared cockpit) sends only its
+  "I'm here" message once a minute. It used to send the whole Trip every
+  minute and the whole leg again every few seconds while the APU or the
+  engines burnt fuel during a loading: about 2.2 MB in 100 minutes on
+  MACRO (2026-12-05), more than any other client. With another
+  frankencargo listening, the whole Trip goes out every 5 minutes instead
+  of every minute, and the fuel on board alone is no longer sent as a
+  change.
+- **Fuelling is complete as soon as the planned fuel is aboard** (give or
+  take 2 %, at least 500 kg), so a held loadsheet goes out at once; it
+  used to wait for a minute without the fuel rising.
+
 ## 0.3.0 (2026-11-29)
 
 - A preset on a leg with cargo already aboard keeps to its 35-second

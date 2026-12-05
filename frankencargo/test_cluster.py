@@ -1,5 +1,7 @@
 """frankencargo's shared-cockpit protocol: messages, the election, STATE/DELTA."""
+import threading
 import unittest
+from unittest import mock
 
 from frankencargo import cluster, trip as trip_mod
 
@@ -130,6 +132,98 @@ class TestStateAndDelta(unittest.TestCase):
         # (doesn't follow on: wait for a STATE)
         self.assertFalse(cluster.apply_delta(passive, stale))
         self.assertTrue(cluster.apply_delta(passive, d))
+
+    def test_fuel_figures_alone_are_no_change(self):
+        """Check the fuel on board moving is no DELTA, the fuelling's state changing is."""
+        t = trip_mod.Trip(trip_mod.new_trip("ESSA-EHAM-KJFK"))
+        t.flight(1)["loading"] = {"t": 1.0, "wall": 1.0, "phase": "loading",
+                                  "fuel": {"state": "unknown", "ref": 30516, "kg": 30516,
+                                           "rise_at": None}}
+        snap = cluster.Snapshot()
+        snap.full(t.data)
+        fuel = t.flight(1)["loading"]["fuel"]
+        fuel["kg"], fuel["ref"] = 30508, 30508                   # (the APU burning fuel)
+        self.assertIsNone(snap.delta(t.data))
+        fuel["kg"], fuel["ref"], fuel["rise_at"], fuel["state"] = 32000, 32000, 5.0, "fuelling"
+        d = snap.delta(t.data)
+        self.assertEqual(d["set"]["flight1"]["loading"]["fuel"]["kg"], 32000)
+
+
+class _Link:  # pylint: disable=too-few-public-methods
+    """The PSX link as Node uses it: what it would send."""
+
+    def __init__(self):
+        """Start connected, nothing sent."""
+        self.state = type("S", (), {"connected": True})()
+        self.sent = []
+
+    def send_addon(self, payload):
+        """Note a message's kind."""
+        self.sent.append(payload.split(":")[1])
+
+
+class _App:  # pylint: disable=too-few-public-methods
+    """Just enough of frankencargo's App for Node.tick()."""
+
+    def __init__(self):
+        """A new Trip, a PSX link."""
+        self.trip = trip_mod.Trip(trip_mod.new_trip("ESSA-EHAM-KJFK"))
+        self.loader = type("L", (), {"lock": threading.Lock()})()
+        self.psx_link = _Link()
+        self.name, self.version = "TEST", "0"
+
+    def set_role(self, role):
+        """(roles are set on the election in these tests)"""
+
+
+class TestSharingOnlyWithListeners(unittest.TestCase):
+    """The active one sends STATE and DELTA only while another frankencargo is heard."""
+
+    def tick(self, node, now):
+        """Run node.tick() at the time now; return the kinds it sent."""
+        link = node.app.psx_link
+        link.sent = []
+        with mock.patch.object(cluster.time, "time", return_value=now):
+            node.tick()
+        return link.sent
+
+    def test_alone_only_hellos_then_a_state_for_a_newcomer(self):
+        """Check a lone active one sends HELLOs only; a passive turning up gets a STATE at once."""
+        node = cluster.Node(_App(), A)
+        node.election.role = "active"
+        sent = []
+        for now in range(1000, 1300):
+            node.app.trip.log(1, "info", f"LINE {now}")       # (a change every second)
+            sent += self.tick(node, now)
+        self.assertEqual(set(sent), {"HELLO"})
+        self.assertEqual(len(sent), 6)                        # (at the start, then each minute)
+        with mock.patch.object(cluster.time, "time", return_value=1300):
+            node.received(cluster.message(B, "HELLO", cluster.encode(
+                {"role": "unknown", "seq": 0})))
+        self.assertEqual(self.tick(node, 1300), ["HELLO", "STATE"])     # (who's active, first)
+        node.app.trip.log(1, "info", "LINE")
+        self.assertEqual(self.tick(node, 1302), ["DELTA"])
+        # B goes silent: after LISTENERS_S nothing but HELLOs again
+        quiet = 1300 + cluster.LISTENERS_S + 1
+        node.app.trip.log(1, "info", "LINE")
+        self.assertNotIn("DELTA", self.tick(node, quiet) + self.tick(node, quiet + 1))
+        # ... and when it's back (known: no newcomer), it gets a STATE before any DELTA
+        with mock.patch.object(cluster.time, "time", return_value=quiet + 10):
+            node.received(cluster.message(B, "HELLO", cluster.encode(
+                {"role": "passive", "seq": node.app.trip.seq})))
+        node.app.trip.log(1, "info", "LINE")
+        self.assertEqual(self.tick(node, quiet + 10), ["HELLO", "STATE"])
+
+    def test_state_every_state_s_with_a_listener(self):
+        """Check a listened-to active one repeats the STATE every STATE_S, not every minute."""
+        node = cluster.Node(_App(), A)
+        node.election.role = "active"
+        sent = []
+        for now in range(1000, 1030 + 2 * int(cluster.STATE_S)):
+            if now % 60 == 0:
+                node.election.heard(B, {"role": "passive", "seq": 0}, now=now)
+            sent += self.tick(node, now)
+        self.assertEqual(sent.count("STATE"), 3)
 
 
 if __name__ == "__main__":

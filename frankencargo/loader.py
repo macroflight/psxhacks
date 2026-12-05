@@ -102,11 +102,21 @@ def print_kind(kind, text):
             "hiccup": "holds"}.get(kind, "progress")
 
 
-def track_fuel(st, kg, now):
+def near_plan(kg, planned):
+    """Tell whether kg of fuel aboard is the planned fuel or more, give or take max(500 kg, 2 %)."""
+    if not planned or kg is None:
+        return False
+    return kg >= planned - max(500, 0.02 * planned)
+
+
+def track_fuel(st, kg, now, planned=None):
     """Follow the fuelling as seen from the fuel on board.
 
-    Unknown at first; rising -> fuelling; no longer rising -> done; rising again -> fuelling
-    again. Returns an event text when that changes, else None.
+    Unknown at first; rising -> fuelling; no longer rising for FUEL_QUIET_S, or the planned fuel
+    (near_plan) aboard -> done (Mats 2026-12-05: no minute's wait once the plan's fuel is in);
+    rising again -> fuelling again, but not once the planned fuel is aboard (the last few hundred
+    kg would only say "under way" and "complete" again). Returns an event text when that
+    changes, else None.
     """
     f = st.setdefault("fuel", {"state": "unknown", "ref": None, "kg": None, "rise_at": None})
     if kg is None:
@@ -117,11 +127,15 @@ def track_fuel(st, kg, now):
         return None
     if kg > f["ref"] + FUEL_RISE_KG:
         f["ref"], f["rise_at"] = kg, now
-        if f["state"] != "fuelling":
+        if f["state"] != "fuelling" and not (f["state"] == "done" and near_plan(kg, planned)):
             f["state"] = "fuelling"
-            return f"FUELLING UNDER WAY ({round(kg):,} KG ON BOARD)"
+            if not near_plan(kg, planned):
+                return f"FUELLING UNDER WAY ({round(kg):,} KG ON BOARD)"
     elif kg < f["ref"] - FUEL_RISE_KG:
         f["ref"] = kg
+    if f["state"] == "fuelling" and near_plan(kg, planned):
+        f["state"] = "done"
+        return f"FUELLING COMPLETE: {round(kg):,} KG ON BOARD (THE PLANNED FUEL)"
     if f["state"] == "fuelling" and now - (f["rise_at"] or now) > FUEL_QUIET_S:
         f["state"] = "done"
         return f"FUELLING COMPLETE: {round(kg):,} KG ON BOARD"
@@ -139,7 +153,7 @@ def fuel_ready(st, plan):
         return False
     if f.get("state") == "done" or f.get("kg") is None:
         return True
-    return f["kg"] >= plan.get("fuel_planned", 0) - max(500, 0.02 * plan.get("fuel_planned", 0))
+    return near_plan(f["kg"], plan.get("fuel_planned", 0)) or not plan.get("fuel_planned")
 
 
 def sheet_ok(st, plan):
@@ -967,7 +981,7 @@ class Loader:  # pylint: disable=too-many-instance-attributes,too-many-public-me
 
     def _fuel_tick(self, f, st, ac):
         """Follow the fuelling during and after loading; issue a held loadsheet once complete."""
-        text = track_fuel(st, self.fuel_kg(), time.time())
+        text = track_fuel(st, self.fuel_kg(), time.time(), f["plan"].get("fuel_planned"))
         if text:
             loading.trace(st, "fuel", state=st["fuel"]["state"], kg=st["fuel"]["kg"])
             self.trip.log(f["leg"], "info", text)

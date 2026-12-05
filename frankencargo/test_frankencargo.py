@@ -718,5 +718,39 @@ class TestSimName(unittest.TestCase):
         self.assertEqual(link.ident, "FRANKENCARGO:frankencargo 0")
 
 
+class TestFuelling(unittest.TestCase):
+    """The fuelling watch: complete after a minute without a rise, or with the plan's fuel in."""
+
+    def test_complete_once_the_planned_fuel_is_aboard(self):
+        """Check fuelling is complete at the plan's fuel at once, without a minute's wait."""
+        st, track = {}, loader_mod.track_fuel
+        self.assertIsNone(track(st, 20000, 0, 60000))
+        self.assertIn("UNDER WAY", track(st, 21000, 10, 60000))
+        self.assertIsNone(track(st, 40000, 20, 60000))
+        self.assertIn("THE PLANNED FUEL", track(st, 59600, 30, 60000))    # (within 2 %)
+        self.assertEqual(st["fuel"]["state"], "done")
+        # the last few hundred kg: no "under way" and "complete" again
+        self.assertIsNone(track(st, 60000, 40, 60000))
+        self.assertEqual(st["fuel"]["state"], "done")
+        self.assertTrue(loader_mod.fuel_ready(st, {"fuel_planned": 60000}))
+
+    def test_short_of_the_plan_waits_a_quiet_minute(self):
+        """Check fuelling stopped short of the plan is complete after a minute without a rise."""
+        st, track = {}, loader_mod.track_fuel
+        track(st, 20000, 0, 60000)
+        track(st, 30000, 10, 60000)
+        self.assertIsNone(track(st, 30000, 60, 60000))
+        self.assertIn("FUELLING COMPLETE: 30,000 KG", track(st, 30000, 71, 60000))
+        self.assertTrue(loader_mod.fuel_ready(st, {"fuel_planned": 60000}))   # (done is done)
+
+    def test_without_a_planned_fuel(self):
+        """Check a plan without fuel keeps the quiet-minute rule."""
+        st, track = {}, loader_mod.track_fuel
+        track(st, 20000, 0, None)
+        self.assertIn("UNDER WAY", track(st, 25000, 10, None))
+        self.assertIsNone(track(st, 25000, 30, None))
+        self.assertIn("COMPLETE", track(st, 25000, 71, None))
+
+
 if __name__ == "__main__":
     unittest.main()

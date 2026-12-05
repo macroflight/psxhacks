@@ -9,11 +9,17 @@ sims):
 - HELLO {"role", "seq", "name", "version", "trip"}: at start, every HELLO_S, and at once when the
   role changes. A standalone frankencargo sends it too (frankenpush refuses Flight Centre's cargo
   while it hears one).
-- STATE <blob>: the active's whole Trip (trimmed: see broadcast_view), every STATE_S.
+- STATE <blob>: the active's whole Trip (trimmed: see broadcast_view), at once to a newcomer and
+  every STATE_S.
 - DELTA <blob>: what changed since its last STATE/DELTA, at once but at most once a second
   (DELTA_MIN_S): the parts of the Trip that changed, a flight's new log lines. A loading's clock
   alone moving on is no change: each passive moves it on itself for the floor plan's animation (the
-  "start events": a ULD's move has its start and end in the loading state).
+  "start events": a ULD's move has its start and end in the loading state). Nor is the fuel on
+  board alone (the fuelling watch's figures, CLOCK_FUEL_KEYS): it moves with every few kg the APU
+  or the engines burn, and each change sent the whole flight again (MACRO 2026-12-05).
+- STATE and DELTA only while another frankencargo has been heard within LISTENERS_S: nobody else
+  needs them (frankenpush only listens for HELLOs). A lone active one sent a 13 kB STATE a minute
+  and a 3 kB DELTA every few seconds for nothing (MACRO 2026-12-05: 2.2 MB in 100 minutes).
 - ACTION {"id", "kind", "leg", "body", "by"}: a passive's button press, for the active to carry out.
 - RESULT {"id", "ok", "error", "notice"}: the active's answer (the change itself comes with the
   next DELTA).
@@ -42,14 +48,16 @@ import zlib
 log = logging.getLogger(__name__)
 
 HELLO_S = 60.0
-STATE_S = 60.0
+STATE_S = 300.0                 # (a newcomer gets one at once: this is only the safety net)
 DELTA_MIN_S = 1.0
+LISTENERS_S = 3 * HELLO_S       # another frankencargo heard this lately: STATE and DELTA are sent
 ELECTION_S = 60.0
 ACTION_TIMEOUT_S = 180.0        # (a planner press -- a preset, Fill -- can search for minutes)
 EVENTS_SENT = 200               # a flight's newest log lines in a STATE
 ROLES = ("unknown", "active", "passive", "standalone")
 KINDS = ("HELLO", "STATE", "DELTA", "ACTION", "RESULT", "UPLOAD", "UPLOADED")
 CLOCK_KEYS = ("t", "wall", "_ev_times")   # a loading's clock: moved on by every passive itself
+CLOCK_FUEL_KEYS = ("kg", "ref", "rise_at")   # the fuelling watch's figures: no change on their own
 
 
 def new_uuid():
@@ -91,10 +99,12 @@ def parse(text):
 
 
 def _strip_clock(st):
-    """Return a loading state without its clock (what a passive moves on itself)."""
+    """Return a loading state without its clock (moved on by each passive) and fuel figures."""
     if not isinstance(st, dict):
         return st
     out = {k: v for k, v in st.items() if k not in CLOCK_KEYS and k != "trace"}
+    if isinstance(st.get("fuel"), dict):
+        out["fuel"] = {k: v for k, v in st["fuel"].items() if k not in CLOCK_FUEL_KEYS}
     if isinstance(st.get("unload_st"), dict):
         out["unload_st"] = _strip_clock(st["unload_st"])
     return out
@@ -262,6 +272,12 @@ class Election:
             if p.get("role") == "active":
                 self.active_at = now
 
+    def listeners(self, now=None):
+        """Return how many other frankencargos (not standalone) were heard within LISTENERS_S."""
+        now = time.time() if now is None else now
+        return sum(1 for p in self.peers.values()
+                   if p.get("role") != "standalone" and now - p["at"] < LISTENERS_S)
+
     def active_peer(self, now=None):
         """Return the uuid of the active frankencargo heard within ELECTION_S (not us), or None."""
         now = time.time() if now is None else now
@@ -316,6 +332,7 @@ class Node:  # pylint: disable=too-many-instance-attributes
         self.state_at = -1e9
         self.delta_at = -1e9
         self.state_asked = False         # a newcomer heard: the active sends a STATE at once
+        self.alone = True                # (active) no other frankencargo heard lately: no STATE
         # action id -> asyncio.Future (a passive's forwarded actions)
         self.waiting = {}
         # (passive) a DELTA didn't follow on: wait for the next STATE
@@ -393,9 +410,19 @@ class Node:  # pylint: disable=too-many-instance-attributes
             self.hello()
         if self.role == "active":
             if self.state_at < 0:
-                # (STATE and HELLO half a minute apart: heard twice a minute)
+                # (STATE and HELLO half a minute apart; once)
                 self.hello_at = now - HELLO_S / 2
-            if self.state_asked or now - self.state_at >= STATE_S:
+                self.state_at = 0.0
+            if self.election.listeners(now) == 0:
+                # nobody to share the Trip with: when one turns up, it gets a STATE first
+                self.alone = True
+                return
+            if self.alone or self.state_asked or now - self.state_at >= STATE_S:
+                if self.alone or self.state_asked:
+                    # (a newcomer follows only the active one it has heard: our HELLO first, or it
+                    # drops the STATE and waits STATE_S for the next; stack B 2026-12-05)
+                    self.hello()
+                self.alone = False
                 self.send_state()
             else:
                 self.send_delta()
