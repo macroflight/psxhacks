@@ -35,7 +35,8 @@ Loading a situation starts a new flight: anything frankenpilot was still
 doing for the previous one is dropped. A situation loaded in the air is not
 a takeoff (no after-liftoff or thrust reduction flows). A turnaround in the same session starts a new flight too: after a
 landing, once every engine has been shut down with the aircraft stopped for
-a minute, or when the FMC gets a new origin airport, the next taxi is a new
+a minute, or when the FMC gets a new origin airport (a real ICAO code, not
+the empty boxes of a cleared route), the next taxi is a new
 departure (runway entry flow on the departure runway).
 
 ## How it behaves
@@ -135,9 +136,11 @@ config file (`[actions]`, names in brackets).
   detectors can't make it cycle on and off every few minutes
   (`icing_detected_hold_s`, `icing_detected_hold_max_s`). An engine failure never switches
   anti-ice off, and if you switch it off or to AUTO yourself it stays that
-  way until the next trigger. At the gate (all engines shut down after
-  landing, stopped for a minute) engine anti-ice goes back to AUTO, or
-  off on a manual system.
+  way until the next trigger. On the ground engine anti-ice is only
+  switched on once all four engines have been running for a minute. When
+  all engines are shut down on the ground with the aircraft stopped,
+  engine and wing anti-ice go back to AUTO (or off on a manual system)
+  10 seconds later, whatever frankenpilot thinks the flight is doing.
 - **F/D**: your F/D switch moves, the other one follows (`fd_follow`).
 - **Altimeters** (`altimeters`): frankenpilot never decides when to go to
   STD or QNH (ATC does: STD when cleared to a flight level, QNH when cleared

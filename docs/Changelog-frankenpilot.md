@@ -1,5 +1,18 @@
 # frankenpilot changelog
 
+## Unreleased
+
+- **Fix: engine anti-ice could stay ON through the engine shutdown and
+  the next engine start** (EFRO, 2026-12-05). Clearing the FMC route
+  while taxiing in made frankenpilot take the empty origin boxes for a
+  new departure airport and end the flight early, so the shutdown at the
+  gate no longer put anti-ice back to AUTO. Empty boxes are no longer an
+  airport, and any shutdown on the ground (all engines off, aircraft
+  stopped) puts engine and wing anti-ice back to AUTO, or off, 10 seconds
+  later (it used to wait a minute). On the
+  ground engine anti-ice is still only switched on once all four engines
+  have been running for a minute.
+
 ## 0.4.3 (2026-11-29)
 
 - **Fix: with the altimeters in inHg, frankenpilot never followed the

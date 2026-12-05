@@ -59,6 +59,7 @@ EICAS_A = {
 }
 EICAS_C = {'ICING NAC': 47}
 ENGINES_SETTLED_S = 60.0   # ground anti-ice: wait after the last engine start (user, 11-13)
+ENGINES_OFF_S = 10.0       # ... back to AUTO this long after the last engine is shut down
 ATIS_RECHECK_S = 60.0      # ... then look at the departure weather this often until takeoff
 # Readable fuel panel switch names for the log
 FUEL_LABELS = {
@@ -468,6 +469,8 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
         self.tat_hist = collections.deque(maxlen=90)      # (t, TAT C, alt ft), 1 Hz
         # Flight state
         self.tasks = set()          # running action flows
+        # on the ground: no engine running and stopped since; anti-ice AUTO done for this shutdown
+        self.engines_off_since, self.engines_off_done = None, False
         self.last_liftoff = None    # monotonic time of the last liftoff flow
         self.reset_flight()
         self.last_eicas = {'A': set(), 'C': set()}
@@ -618,7 +621,12 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
         fields = rte.split(';')
         dep = fields[0].strip()[:4] if fields and len(fields[0].strip()) >= 4 else None
         dst = fields[1].strip()[:4] if len(fields) > 1 and len(fields[1].strip()) >= 4 else None
-        return (dep if dep and dep.isalpha() else None), (dst if dst and dst.isalpha() else None)
+        # (an ICAO code is capitals: PSX sends the empty boxes of a cleared route as "bbbb", which
+        # ended the flight while taxiing in: no anti-ice AUTO at the gate, EFRO 2026-12-05)
+
+        def icao(code):
+            return code if code and code.isalpha() and code.isupper() else None
+        return icao(dep), icao(dst)
 
     # ----------------------------------------------------------------- writes
 
@@ -978,11 +986,47 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
             self.check_altitudes(alt, dep, dst)
             self.check_fuel(new_a)
         self.cur_alt, self.cur_dep = alt, dep
+        if on_ground:
+            self.check_engines_shut_down(gs)
         self.check_anti_ice(on_ground, new_a, new_c)
         self.check_altimeters(alt, dep, dst)
         if self.phase == 'AIRBORNE':
             self.check_step_climb(alt)
             self.check_flap_speeds()
+
+    def check_engines_shut_down(self, gs):
+        """Engines shut down on the ground (no engine running, stopped): anti-ice AUTO/off.
+
+        ENGINES_OFF_S after the last engine is shut down and the aircraft has stopped (Mats
+        2026-12-05: at the latest after the shutdown; all four nacelle switches were still ON).
+
+        Once per shutdown, in any phase (it used to be part of the turnaround after landing only:
+        a flight ended early by the FMC left engine anti-ice ON through the shutdown and the next
+        engine start, EFRO 2026-12-05). Engine anti-ice is only ever switched on with all four
+        engines running (engines_settled()).
+        """
+        if not self.no_engine_running() or gs >= 1:
+            self.engines_off_since, self.engines_off_done = None, False
+            return
+        now = time.monotonic()
+        self.engines_off_since = self.engines_off_since or now
+        if self.engines_off_done or now - self.engines_off_since < ENGINES_OFF_S:
+            return
+        # (in TAXI_IN too: done in a few seconds, long before turnaround() ends the flight a minute
+        # after the shutdown and cancels running actions)
+        self.engines_off_done = True
+        self.icing, self.icing_nac_waiting = False, False
+        if not self.actions['anti_ice']:
+            return
+        on = [n for n in ("NaiTogg1", "NaiTogg2", "NaiTogg3", "NaiTogg4", "WaiTogg")
+              if self.get_int(n) == 1]
+        on += [n for n in ("NaiPush1", "NaiPush2", "NaiPush3", "NaiPush4", "WaiPush")
+               if (self.get_int(n) or 0) & 1]
+        if on:
+            self.decide("all engines shut down on the ground, aircraft stopped: "
+                        "engine and wing anti-ice back to AUTO/off")
+            self.spawn(self.set_anti_ice('nai', False, "Engines shut down"))
+            self.spawn(self.set_anti_ice('wai', False, "Engines shut down"))
 
     def no_engine_running(self):
         """Return True when no engine runs (every N1 below 18 %; EngParam fields 13-16)."""
@@ -1015,9 +1059,7 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
             return False
         self.decide(f"{why}: that flight is over, the next taxi is a new departure")
         self.reset_flight()
-        if why.startswith("all engines") and self.actions['anti_ice']:
-            # after reset_flight(), which cancels the running actions
-            self.spawn(self.set_anti_ice('nai', False, "Engines shut down at the gate"))
+        # (anti-ice back to AUTO at the shutdown: check_engines_shut_down(), in any phase)
         return True
 
     # --- runway entry / crossing
