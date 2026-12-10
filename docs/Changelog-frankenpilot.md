@@ -1,6 +1,6 @@
 # frankenpilot changelog
 
-## Unreleased
+## 0.4.4 (2026-12-10)
 
 - **Fix: step climbs were missed when PSX never showed AT NOW**
   (FTECH1, 2026-12-09: FL300, FL320, FL340 and FL360 all went by). With

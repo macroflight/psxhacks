@@ -1,6 +1,6 @@
 # frankencargo changelog
 
-## Unreleased
+## 0.4.0 (2026-12-10)
 
 - **Load the next leg straight after unloading**: **Then load leg N** in
   the top bar while a leg unloads. If the next leg's plan is finished, the

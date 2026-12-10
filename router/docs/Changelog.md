@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.46.0 (2026-12-10)
 
 - **FrankenWeather's weather now reaches the PSX.NET EFB the way it
   reaches PSX.NET.Orchestration**, for the EFB's new weather features.
