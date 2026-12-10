@@ -188,6 +188,12 @@ it.
   SPD and VNAV CRZ lists a STEP TO level with AT NOW. The STEP size
   doesn't matter (VNAV lists a STEP TO level even with STEP 0), and
   neither does the step's origin (LEGS page or VNAV's automatic steps).
+  PSX doesn't always show AT NOW: with STEP 0 it can go straight from
+  "AT 1201Z/ 3.4NM" to the next step, or to none after the last one. So a
+  step point is also due when a reading had it within 15 nm and the next
+  one, still at the same cruise level, lists another STEP TO level (or
+  none, or a step point far away): the climb is then to the passed step's
+  level, with the same rules.
   PSX doesn't put VNAV's next step on the network (docs/developers/psx-issues.md), so
   frankenpilot reads the page on its own side's CDU: when that CDU already
   shows VNAV CRZ 2/3 every 30 s; otherwise 5 minutes after levelling off,

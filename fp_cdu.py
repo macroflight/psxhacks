@@ -64,6 +64,32 @@ def is_vnav_cruise_page2(title):
     return bool(re.search(r"\bCRZ\b", title)) and page_number(title)[0] == 2
 
 
+STEP_NEAR_NM = 15.0     # a step point this close is remembered (step_passed())
+
+
+def step_passed(before, page):
+    """Return the STEP TO level (ft) of a step point passed between two readings, or None.
+
+    PSX (STEP size 0, FTECH1 2026-12-09, four times) went straight from
+    "STEP TO FL340 AT 1201Z/ 3.4NM" to the next step ("FL360 AT 1433Z/1036NM"),
+    or to no step after the last one, without ever showing AT NOW in readings
+    30 s apart, so a step was never due.
+    Passed: the earlier reading had the step point within STEP_NEAR_NM, and
+    the later one, still at the same cruise level, lists another STEP TO level
+    (or none) or a step point much further away.
+    """
+    if not before or not page or page["now"] or not before.get("step_to_ft"):
+        return None
+    if before.get("at_nm") is None or before["at_nm"] > STEP_NEAR_NM:
+        return None
+    if page["crz_alt"] != before["crz_alt"]:
+        return None
+    if page["step_to_ft"] != before["step_to_ft"] or (
+            page["at_nm"] is not None and page["at_nm"] > before["at_nm"] + 2 * STEP_NEAR_NM):
+        return before["step_to_ft"]
+    return None
+
+
 def parse_vnav_cruise(lines):
     """Parse VNAV CRZ 2/3 (NG FMC) screen lines {name: raw}; return a dict or None.
 
@@ -78,14 +104,14 @@ def parse_vnav_cruise(lines):
     crz = re.match(r"(FL\d{3}|\d{4,5})", half(lines.get("Line1b"), 0))
     step_to = re.fullmatch(r"FL(\d{3})", half(lines.get("Line1b"), 1))
     at = half(lines.get("Line2b"), 1)
-    m_time, m_nm = re.search(r"(\d{4})Z", at), re.search(r"(\d+)NM", at)
+    m_time, m_nm = re.search(r"(\d{4})Z", at), re.search(r"(\d+(?:\.\d+)?)NM", at)
     return {
         "crz_alt": crz.group(1) if crz else None,
         "step_to_ft": int(step_to.group(1)) * 100 if step_to else None,
         "at": at,
         "now": at == "NOW",
         "at_time": m_time.group(1) if m_time else None,
-        "at_nm": int(m_nm.group(1)) if m_nm else None,
+        "at_nm": float(m_nm.group(1)) if m_nm else None,     # ("3.4NM" close to the point)
         "step_size": l4b.split()[0] if l4b.split() else "",
         # OPT, MAX, RECMD follow the step size: "0      FL421 FL445 FL410" (FTECH1 2026-11-15)
         **dict(zip(("opt_ft", "max_ft", "recmd_ft"),

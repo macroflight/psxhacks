@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Fix: step climbs were missed when PSX never showed AT NOW**
+  (FTECH1, 2026-12-09: FL300, FL320, FL340 and FL360 all went by). With
+  STEP 0, PSX went from "STEP TO FL340 AT 1201Z/ 3.4NM" straight to the
+  next step (or to none after the last one) without AT NOW. frankenpilot
+  now also climbs when VNAV moves on while the aircraft is still at the
+  old cruise level, to the level of the step point just passed (same
+  rules: offline only, level in VNAV PTH, never above MAX).
 - **Fix: engine anti-ice could stay ON through the engine shutdown and
   the next engine start** (EFRO, 2026-12-05). Clearing the FMC route
   while taxiing in made frankenpilot take the empty origin boxes for a

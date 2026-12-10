@@ -102,7 +102,8 @@ ACTIONS = {
     'altimeters': (True, "PFD baro follows the pilot flying's; standby QNH/STD by the MSA"),
     'minimums': (True, "PFD minimums (MINS selector, radio and baro) follow the pilot flying's"),
     'flap_speeds': (False, "MCP speed to the flap manoeuvre speed on flap extension (opt-in)"),
-    'step_climb': (True, "Step climb when VNAV says AT NOW (VNAV PTH, NG FMC, offline on VATSIM)"),
+    'step_climb': (True, ("Step climb when VNAV says AT NOW or its step point is passed "
+                   "(VNAV PTH, NG FMC, offline on VATSIM)")),
 }
 
 DEFAULT_PARAMS = {
@@ -519,6 +520,7 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
         self.step_next_look = 0.0       # when to read VNAV CRZ 2/3 next
         self.step_logged = None         # last "due but not climbing" reason logged
         self.step_last_look = 0.0
+        self.step_seen = None           # (last VNAV CRZ 2/3 reading, when): a step point passed
         self.flap_seen = (None, 0.0)    # (lever position, since when) - flap_speeds
         self.flap_done = None           # lever position whose speed was set
         self.atis_next = 0.0           # when to look at the departure weather next (monotonic)
@@ -2293,29 +2295,43 @@ class FrankenPilot:  # pylint: disable=too-many-instance-attributes,too-many-pub
             self.logger.info("CDU: VNAV CRZ: cruise %s, step to %s at %s, step size %s",
                              page['crz_alt'], page['step_to_ft'], page['at'] or '-',
                              page['step_size'])
-            if not page['now']:
+            # A step point passed without AT NOW (PSX with STEP 0 goes straight on to
+            # the next step): that step is due now
+            before = (self.step_seen[0] if self.step_seen and now - self.step_seen[1] < 900.0
+                      else None)
+            self.step_seen = (page, now)
+            passed = fp_cdu.step_passed(before, page)
+            if not page['now'] and not passed:
                 if page['at_time']:
                     hhmm = int(page['at_time'])
                     utc = time.gmtime()
                     secs = ((hhmm // 100 * 60 + hhmm % 100) * 60 -
                             (utc.tm_hour * 3600 + utc.tm_min * 60 + utc.tm_sec)) % 86400
+                    if secs > 43200:            # (the AT time is this minute or just gone)
+                        secs = 0
                     self.step_next_look = now + max(30.0, min(600.0, secs - 45.0))
                 return
             self.step_next_look = now + 120.0
+            how = "due now"
+            if passed:
+                nxt = f"FL{page['step_to_ft'] // 100:03d}" if page['step_to_ft'] else "no step"
+                how = (f"due, its step point passed (VNAV went on to {nxt} at "
+                       f"{page['at'] or '-'} without AT NOW)")
+                page = dict(page, step_to_ft=passed)
             why = self.step_climb_blocker(page)
             target = page['step_to_ft']
             if why:
                 if self.step_logged != (target, why):
                     self.step_logged = (target, why)
-                    self.decide(f"VNAV: step to FL{(target or 0) // 100:03d} due now "
+                    self.decide(f"VNAV: step to FL{(target or 0) // 100:03d} {how} "
                                 f"(step size {page['step_size']}), not climbing: {why}")
                 return
-            self.decide(f"VNAV: step to FL{target // 100:03d} due now (cruise {page['crz_alt']}, "
+            self.decide(f"VNAV: step to FL{target // 100:03d} {how} (cruise {page['crz_alt']}, "
                         f"step size {page['step_size']}), VNAV PTH, "
                         f"{self.vatsim_online()[1]}: MCP altitude FL{target // 100:03d}, "
                         "altitude knob pushed")
             await self.step_climb_to(target)
-            self.step_cruise_since, self.step_logged = None, None
+            self.step_cruise_since, self.step_logged, self.step_seen = None, None, None
         finally:
             self.step_busy = False
 
