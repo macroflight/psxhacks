@@ -70,8 +70,8 @@ class Connection():  # pylint: disable=too-many-instance-attributes,too-few-publ
         # Connection time
         self.connected_at = time.perf_counter()
         # When a welcome reset last restarted the post-connect quarantine
-        # (0.0 = never; see Rules.post_connect_quarantine())
-        self.quarantine_restarted_at = 0.0
+        # (-inf = never; see Rules.post_connect_quarantine())
+        self.quarantine_restarted_at = float("-inf")
         # Variable -> how often the quarantine gave this client the
         # network's value back (see Rules.quarantine_restore())
         self.quarantine_restores = {}
