@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **FrankenWeather's weather now reaches the PSX.NET EFB the way it
+  reaches PSX.NET.Orchestration**, for the EFB's new weather features.
+  `PSX.NET EFB For Windows` is now in the default `[filtering]
+  orchestration_names`: the EFB gets FrankenWeather's CB messages
+  (`addon=FRANKENWEATHER:CBS`), and the weather-zone writes with the same
+  delay and the same smooth CB movement as Orchestration. A router config
+  that sets `orchestration_names` itself needs the EFB's name added.
+
 ## 1.45.1 (2026-11-29)
 
 - frankencargo and frankenpush no longer get every `addon=FRANKENCARGO`

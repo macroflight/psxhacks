@@ -89,7 +89,7 @@ sea level.
 
 frankenrouter passes CBS messages only to the other frankenrouters and to
 clients named in its `[filtering] orchestration_names` setting (by default
-`PSX.NET.Orchestration`). Other clients don't get them. Every router in a
+`PSX.NET.Orchestration` and `PSX.NET EFB For Windows`). Other clients don't get them. Every router in a
 shared cockpit passes them on, so each sim's Orchestration gets the same
 CBs. A router older than this feature doesn't pass them to Orchestration.
 

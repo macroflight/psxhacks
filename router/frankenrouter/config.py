@@ -262,10 +262,11 @@ class _RouterConfigSharedinfo:  # pylint: disable=missing-class-docstring,too-fe
 
 
 # display_name values of clients that draw PSX's CBs in another simulator
-# (PSX.NET.Orchestration puts them into MSFS): they get the weather-zone
-# writes late and frankenweather's smooth WxMode feed (see rules.py's
-# handle_addon() FRANKENWEATHER:WXMODES case and Frankenrouter.orchestration_*)
-_DEFAULT_ORCHESTRATION_NAMES = ['PSX.NET.Orchestration']
+# (PSX.NET.Orchestration puts them into MSFS) or show them (the PSX.NET EFB,
+# Mats 2026-12-10): they get the weather-zone writes late, frankenweather's
+# smooth WxMode feed and its CBS messages (see rules.py's handle_addon()
+# FRANKENWEATHER cases and Frankenrouter.orchestration_*)
+_DEFAULT_ORCHESTRATION_NAMES = ['PSX.NET.Orchestration', 'PSX.NET EFB For Windows']
 
 # The PSX.NET.vPilot plugin: name=VPLG:vPilot Plugin
 _DEFAULT_STALE_TRAFFIC_CLIENT_NAMES = ['VPLG']
@@ -1110,9 +1111,10 @@ keywords = ["Qs123"]
             RouterConfig(config_data="[filtering]\nstale_traffic_dead_reckon_seconds = true\n")
 
     def test_orchestration_names(self):
-        """orchestration_names defaults to PSX.NET.Orchestration and can be overridden."""
+        """orchestration_names defaults to Orchestration and the EFB and can be overridden."""
         conf = RouterConfig(config_data="")
-        self.assertEqual(conf.filtering.orchestration_names, ['PSX.NET.Orchestration'])
+        self.assertEqual(conf.filtering.orchestration_names,
+                         ['PSX.NET.Orchestration', 'PSX.NET EFB For Windows'])
         conf = RouterConfig(config_data="[filtering]\norchestration_names = []\n")
         self.assertEqual(conf.filtering.orchestration_names, [])
         with self.assertRaises(RouterConfigError):

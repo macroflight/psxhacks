@@ -762,8 +762,9 @@ frdp_rtt_warning = 0.5
 ### `[filtering]`
 
 - `orchestration_names`: display names of the clients that draw PSX's
-  CBs in another simulator, default `["PSX.NET.Orchestration"]` (it puts
-  them into MSFS); `[]` turns this off. While frankenweather (with
+  CBs in another simulator or show them, default
+  `["PSX.NET.Orchestration", "PSX.NET EFB For Windows"]` (Orchestration
+  puts them into MSFS, the EFB shows them); `[]` turns this off. While frankenweather (with
   `--advanced-zones`) announces a delay in its `FRANKENWEATHER:WXMODES`
   messages, every router gives these clients each weather-zone write
   (`Wx1`-`Wx7`, `WxMode1`-`WxMode7`, `Metar1`-`Metar7`) that many seconds

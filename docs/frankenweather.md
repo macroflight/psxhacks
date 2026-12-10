@@ -781,7 +781,8 @@ is usually the better side.
   and tops (including a top above PSX's 44,999 ft limit), drift, anvil
   (direction and length) and surface wind, so an add-on such as
   PSX.NET.Orchestration can draw it in MSFS. The routers pass it only to
-  the other routers and to the `[filtering] orchestration_names` clients.
+  the other routers and to the `[filtering] orchestration_names` clients
+  (by default PSX.NET.Orchestration and the PSX.NET EFB).
   The format is in [frankenweather-cb-messages.md](developers/frankenweather-cb-messages.md).
 - **CB test page** (`/weather/cbtest`, in frankenweather's own web UI and
   every router's):
