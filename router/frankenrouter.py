@@ -2559,7 +2559,6 @@ class Frankenrouter():  # pylint: disable=too-many-instance-attributes,too-many-
                                  exc, name)
             self.logger.critical(traceback.format_exc())
             await self.close_upstream_connection()
-            return
         # End of upstream_connector_task()
 
     async def _upstream_backoff(self, delay):
@@ -2743,7 +2742,6 @@ class Frankenrouter():  # pylint: disable=too-many-instance-attributes,too-many-
                 await self.proxy_server.wait_closed()
                 self.proxy_server = None
             self.clients = {}
-            return
         # End of listener_task()
 
     def print_variable_stats(self):
@@ -2937,7 +2935,6 @@ class Frankenrouter():  # pylint: disable=too-many-instance-attributes,too-many-
             self.logger.critical("Unhandled exception %s in %s, shutting down",
                                  exc, name)
             self.logger.critical(traceback.format_exc())
-            return
         # End of logging_task()
 
     async def traffic_logging_task(self, name):
@@ -2987,7 +2984,6 @@ class Frankenrouter():  # pylint: disable=too-many-instance-attributes,too-many-
             self.logger.critical("Unhandled exception %s in %s, shutting down",
                                  exc, name)
             self.logger.critical(traceback.format_exc())
-            return
         # End of traffic_logging_task()
 
     def _simevents_log_line(self, event):  # pylint: disable=too-many-return-statements,too-many-locals
@@ -3123,7 +3119,6 @@ class Frankenrouter():  # pylint: disable=too-many-instance-attributes,too-many-
             self.logger.critical("Unhandled exception %s in %s, shutting down",
                                  exc, name)
             self.logger.critical(traceback.format_exc())
-            return
         # End of simevents_logging_task()
 
     async def frdp_send_task(self, name):  # pylint: disable=too-many-branches
@@ -3230,7 +3225,6 @@ class Frankenrouter():  # pylint: disable=too-many-instance-attributes,too-many-
             self.logger.critical("Unhandled exception %s in %s, shutting down",
                                  exc, name)
             self.logger.critical(traceback.format_exc())
-            return
         # End of frdp_send_task()
 
     async def send_frdp_routerinfo(self):
@@ -3932,7 +3926,6 @@ class Frankenrouter():  # pylint: disable=too-many-instance-attributes,too-many-
             self.logger.critical("Unhandled exception %s in %s, shutting down",
                                  exc, name)
             self.logger.critical(traceback.format_exc())
-            return
         # End of status_display_task()
 
     def _housekeeping_disable_filters_if_standalone(self):
@@ -5874,7 +5867,6 @@ class Frankenrouter():  # pylint: disable=too-many-instance-attributes,too-many-
             self.logger.critical("Unhandled exception %s in %s, shutting down",
                                  exc, name)
             self.logger.critical(traceback.format_exc())
-            return
         # End of monitor_task()
 
     async def main(self):  # pylint: disable=too-many-branches,too-many-statements

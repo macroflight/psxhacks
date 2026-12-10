@@ -208,7 +208,7 @@ class Connection():  # pylint: disable=too-many-instance-attributes,too-few-publ
                 self.client_id, self.peername
             )
             await self.close(clean=False)
-            return
+            return False
         except Exception:  # pylint: disable=broad-exception-caught
             msg = f"Unhandled exception: {traceback.format_exc()}"
             if self.router.config.identity.stop_minded:
@@ -278,7 +278,7 @@ class Connection():  # pylint: disable=too-many-instance-attributes,too-few-publ
             else:
                 self.logger.info("Cannot read from closed connection %s", self.peername)
                 self.closed_warned = True
-            return
+            return None
         try:
             data = await self.reader.readuntil(SUPPORTED_PROTOCOL_SEPARATORS)
         except asyncio.IncompleteReadError as exc:
