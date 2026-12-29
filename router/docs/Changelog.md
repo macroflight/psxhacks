@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.46.1 (2026-12-29)
 
 - A router shut down from the web interface (the Shutdown button or
   `POST /api/shutdown/yes`, as used by start scripts) now closes its
