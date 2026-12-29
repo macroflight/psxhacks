@@ -3360,6 +3360,7 @@ class RouterWebAPI:  # pylint: disable=too-few-public-methods
                 # router down "by other means".
                 router.logger.info("API: shutdown requested via web interface")
                 router.shutdown_reason = "from the web interface"
+                router.shutdown_api = True
                 loop = asyncio.get_running_loop()
 
                 def _do_shutdown():

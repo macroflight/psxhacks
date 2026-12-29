@@ -491,6 +491,8 @@ class Frankenrouter():  # pylint: disable=too-many-instance-attributes,too-many-
         # wasn't actually a Ctrl-C (e.g. the web interface's Shutdown
         # button, which raises SIGINT to get the same graceful shutdown)
         self.shutdown_reason = None
+        # True when the web API asked for the shutdown (no Enter prompt then)
+        self.shutdown_api = False
         # For the web interface, which can't import it from this script
         self.version = __VERSION__
         # Why the listen port could not be bound (None once bound).
@@ -6134,6 +6136,7 @@ if __name__ == '__main__':
     _install_windows_console_handler()
     if '--devel' not in sys.argv:
         _install_ctrl_c_guard()
+    the_router = None
     try:
         the_router = Frankenrouter()
         try:
@@ -6146,5 +6149,10 @@ if __name__ == '__main__':
         except Exception:  # pylint: disable=broad-exception-caught
             traceback.print_exc()
     finally:
-        if '--devel' not in sys.argv:
+        # A shutdown asked for over the web API (the Shutdown button or a
+        # start script's POST /api/shutdown/yes) closes the window by
+        # itself: nobody is at the console to press Enter. Crashes, Ctrl-C
+        # and the like still wait, so the message can be read.
+        api_shutdown = the_router is not None and the_router.shutdown_api
+        if '--devel' not in sys.argv and not api_shutdown:
             input("Exited, press Enter to continue")

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A router shut down from the web interface (the Shutdown button or
+  `POST /api/shutdown/yes`, as used by start scripts) now closes its
+  window by itself, without waiting for Enter. Other exits (a crash,
+  Ctrl-C) still wait, so the message can be read.
+
 ## 1.46.0 (2026-12-10)
 
 - **FrankenWeather's weather now reaches the PSX.NET EFB the way it
