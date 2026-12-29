@@ -6,6 +6,8 @@
   `POST /api/shutdown/yes`, as used by start scripts) now closes its
   window by itself, without waiting for Enter. Other exits (a crash,
   Ctrl-C) still wait, so the message can be read.
+- `frankenrouter --help` exits after printing the help, instead of
+  waiting for Enter.
 
 ## 1.46.0 (2026-12-10)
 

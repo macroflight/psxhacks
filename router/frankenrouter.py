@@ -6137,6 +6137,7 @@ if __name__ == '__main__':
     if '--devel' not in sys.argv:
         _install_ctrl_c_guard()
     the_router = None
+    clean_exit = False  # nothing to read: close without the Enter prompt
     try:
         the_router = Frankenrouter()
         try:
@@ -6144,7 +6145,11 @@ if __name__ == '__main__':
         except KeyboardInterrupt:
             print(f"Shut down {the_router.shutdown_reason or 'due to ^C'}")
         except SystemExit as exc:
-            if exc.code is not None:
+            # Code 0 comes only from --help (argparse); every other exit
+            # carries an error message (or argparse's code 2) to read.
+            if exc.code == 0:
+                clean_exit = True
+            elif exc.code is not None:
                 print(exc.code)
         except Exception:  # pylint: disable=broad-exception-caught
             traceback.print_exc()
@@ -6152,7 +6157,8 @@ if __name__ == '__main__':
         # A shutdown asked for over the web API (the Shutdown button or a
         # start script's POST /api/shutdown/yes) closes the window by
         # itself: nobody is at the console to press Enter. Crashes, Ctrl-C
-        # and the like still wait, so the message can be read.
+        # and the like still wait, so the message can be read. --help
+        # (clean_exit) closes by itself too.
         api_shutdown = the_router is not None and the_router.shutdown_api
-        if '--devel' not in sys.argv and not api_shutdown:
+        if '--devel' not in sys.argv and not api_shutdown and not clean_exit:
             input("Exited, press Enter to continue")
